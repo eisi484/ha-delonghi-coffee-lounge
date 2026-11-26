@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, is_dataclass
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -47,6 +48,10 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
 
     mqtt_state: dict[str, Any] = {"configured": mqtt_client is not None}
     if mqtt_client is not None:
+        shadow_snapshot = {
+            k: asdict(v) if is_dataclass(v) and not isinstance(v, type) else v
+            for k, v in mqtt_client.data.items()
+        }
         mqtt_state.update(
             {
                 "connected": bool(getattr(mqtt_client, "connected", False)),
@@ -57,7 +62,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
                     "settings": "settings" in mqtt_client.data,
                     "statistics": "statistics" in mqtt_client.data,
                 },
-                "shadow_data": async_redact_data(mqtt_client.data, REDACT_KEYS),
+                "shadow_data": async_redact_data(shadow_snapshot, REDACT_KEYS),
             }
         )
 

@@ -213,7 +213,10 @@ class DeLonghiMqttClient:
                 session_age = time.monotonic() - self._connected_at if self._connected_at else 0.0
                 self.connected = False
                 self._dispatch_update()
-                if self._stopped:
+                if self._stopped or client is not self._client:
+                    return
+                exc = getattr(data, "exception", None)
+                if getattr(exc, "name", None) == "AWS_ERROR_MQTT5_USER_REQUESTED_STOP":
                     return
                 # AWS IoT custom authorizers periodically disconnect established
                 # sessions (DisconnectReasonCode.NOT_AUTHORIZED / 135) when the
@@ -272,11 +275,15 @@ class DeLonghiMqttClient:
             self._subscribe_and_request(mqtt5)
             _LOGGER.info("De'Longhi MQTT connected for %s", mask_serial(self.machine_name))
             if self.enable_statistics and self.statistics_supported is not False:
-                self.hass.loop.call_soon_threadsafe(
-                    self.hass.async_create_background_task,
-                    self.hass.async_add_executor_job(self.request_statistics_refresh),
-                    f"{DOMAIN} statistics fetch ({mask_serial(self.machine_name)})",
-                )
+                self.hass.loop.call_soon_threadsafe(self._schedule_statistics_fetch_on_loop)
+
+    @callback
+    def _schedule_statistics_fetch_on_loop(self) -> None:
+        if not self._stopped and self.enable_statistics and self.statistics_supported is not False:
+            self.hass.async_create_background_task(
+                self.hass.async_add_executor_job(self.request_statistics_refresh),
+                f"{DOMAIN} statistics fetch ({mask_serial(self.machine_name)})",
+            )
 
     def _subscribe_and_request(self, mqtt5: Any) -> None:
         base = f"$aws/things/{self.machine_name}/shadow/name"
