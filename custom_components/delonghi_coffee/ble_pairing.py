@@ -28,7 +28,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from bleak.backends.device import BLEDevice
 
-_LOGGER = logging.getLogger(__name__)
+from .const import AWS_REST_SOURCE_HEADER, AWS_REST_URL
+from .redact import get_logger, mask_serial
+
+_LOGGER = get_logger(__name__)
 
 # Espressif provisioning service UUID (standard esp-idf default).
 # The machine must advertise this UUID for the scanner-by-UUID fallback to work.
@@ -228,7 +231,7 @@ def parse_session_resp0(raw: bytes) -> tuple[bytes, bytes, int]:
         device_random (bytes, 16B)
         status        (int, 0 = OK)
     """
-    _LOGGER.warning("parse_session_resp0: raw hex (%d bytes) = %s", len(raw), raw.hex())
+    _LOGGER.debug("parse_session_resp0: raw hex (%d bytes)", len(raw))
 
     device_pubkey = b""
     device_random = b""
@@ -241,17 +244,17 @@ def parse_session_resp0(raw: bytes) -> tuple[bytes, bytes, int]:
     idx_pub = raw.find(b"\x12\x20")
     if idx_pub != -1 and len(raw) >= idx_pub + 2 + 32:
         device_pubkey = raw[idx_pub + 2 : idx_pub + 2 + 32]
-        _LOGGER.warning("parse_session_resp0: extracted 32B pubkey via 0x1220 pattern: %s…", device_pubkey.hex()[:16])
+        _LOGGER.debug("parse_session_resp0: extracted 32B pubkey via 0x1220 pattern: %s…", device_pubkey.hex()[:16])
 
     idx_rnd = raw.find(b"\x1a\x10")
     if idx_rnd != -1 and len(raw) >= idx_rnd + 2 + 16:
         device_random = raw[idx_rnd + 2 : idx_rnd + 2 + 16]
-        _LOGGER.warning("parse_session_resp0: extracted 16B random via 0x1a10 pattern: %s…", device_random.hex()[:16])
+        _LOGGER.debug("parse_session_resp0: extracted 16B random via 0x1a10 pattern: %s…", device_random.hex()[:16])
 
     # ── Strategy 2: Structured Protobuf tree search ─────────────────────────
     if not device_pubkey:
         session = _proto_parse(raw)
-        _LOGGER.warning("parse_session_resp0: parsed session dict = %s", session)
+        _LOGGER.debug("parse_session_resp0: parsed session keys = %s", sorted(session.keys()))
 
         def _scan_dict_for_bytes(d: dict, target_len: int) -> bytes:
             for k, v in d.items():
@@ -273,10 +276,10 @@ def parse_session_resp0(raw: bytes) -> tuple[bytes, bytes, int]:
         for i in range(len(raw) - 32):
             if raw[i] == 0x20:
                 device_pubkey = raw[i + 1 : i + 1 + 32]
-                _LOGGER.warning("parse_session_resp0: fallback extracted 32B pubkey after 0x20 tag: %s…", device_pubkey.hex()[:16])
+                _LOGGER.debug("parse_session_resp0: fallback extracted 32B pubkey after 0x20 tag: %s…", device_pubkey.hex()[:16])
                 break
 
-    _LOGGER.warning(
+    _LOGGER.debug(
         "parse_session_resp0 final result: status=%d pubkey_len=%d random_len=%d",
         status, len(device_pubkey), len(device_random),
     )
@@ -320,7 +323,7 @@ def parse_session_resp1(
       device_verify = AES-CTR(key=session_key, IV=device_random, offset=32).decrypt(device_verify_enc)
       verified = (device_verify == client_pubkey)
     """
-    _LOGGER.warning("parse_session_resp1: raw hex (%d bytes) = %s", len(raw), raw.hex())
+    _LOGGER.debug("parse_session_resp1: raw (%d bytes)", len(raw))
     session = _proto_parse(raw)
     sec1_bytes = session.get(11, session.get(10, session.get(1, b"")))
     if isinstance(sec1_bytes, int):
@@ -434,7 +437,7 @@ class DeLonghiBleProvisioner:
             use_services_cache=False,
         )
         mtu = getattr(ble_client, "mtu_size", None)
-        _LOGGER.warning("BLE: connected via bleak_retry_connector to %s  (MTU size = %s)", self._mac, mtu)
+        _LOGGER.debug("BLE: connected via bleak_retry_connector to %s  (MTU size = %s)", self._mac, mtu)
 
         session_char_uuid   = await self._find_session_char(ble_client)
         proto_ver_char_uuid = "021aff53-0382-4aea-bff4-6b3f1c5adfb4"
@@ -442,18 +445,18 @@ class DeLonghiBleProvisioner:
         # ── Step 1: Write "ESP" to proto-ver and read response to initialize ESP32 state machine ──
         # Matches BLETransport.java: app writes "ESP" to proto-ver, then reads proto-ver (JSON {"prov":{"ver":...}}),
         # which posts DeviceConnectionEvent(1) internally before sending SessionCmd0.
-        _LOGGER.warning("BLE Phase 0: initializing ESP32 state machine by sending 'ESP' to proto-ver (%s)", proto_ver_char_uuid)
+        _LOGGER.debug("BLE Phase 0: initializing ESP32 state machine by sending 'ESP' to proto-ver (%s)", proto_ver_char_uuid)
         try:
             await ble_client.write_gatt_char(proto_ver_char_uuid, b"ESP", response=False)
-            _LOGGER.warning("BLE Phase 0: sent 'ESP' to proto-ver, reading version response...")
+            _LOGGER.debug("BLE Phase 0: sent 'ESP' to proto-ver, reading version response...")
             ver_resp = await self._write_and_read(ble_client, proto_ver_char_uuid, b"", wait_delay=0.5)
-            _LOGGER.warning("BLE Phase 0: proto-ver version response (%d B): %r", len(ver_resp), ver_resp.decode("utf-8", errors="ignore"))
+            _LOGGER.debug("BLE Phase 0: proto-ver version response (%d B): %r", len(ver_resp), ver_resp.decode("utf-8", errors="ignore"))
         except Exception as exc:
             _LOGGER.debug("BLE: write/read 'ESP' to proto-ver failed: %s", exc)
         await asyncio.sleep(0.2)
 
         # ── Step 2: Send SessionCmd0 to prov-session ────────────────────────────
-        _LOGGER.warning(
+        _LOGGER.debug(
             "BLE Phase 0: sending SessionCmd0 (%d B) to resolved prov-session characteristic %s (immediate read)",
             len(cmd0), session_char_uuid,
         )
@@ -463,7 +466,7 @@ class DeLonghiBleProvisioner:
         if not resp0_raw:
             # Fallback 1: try prov-ctrl (021aff4f)
             ctrl_char_uuid = "021aff4f-0382-4aea-bff4-6b3f1c5adfb4"
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "BLE Phase 0: prov-session %s returned 0 bytes — falling back to prov-ctrl (%s)",
                 session_char_uuid, ctrl_char_uuid,
             )
@@ -472,7 +475,7 @@ class DeLonghiBleProvisioner:
         if not resp0_raw:
             # Fallback 2: try custom-data (021aff54)
             custom_char_uuid = "021aff54-0382-4aea-bff4-6b3f1c5adfb4"
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "BLE Phase 0: prov-session & prov-ctrl returned 0 bytes — falling back to custom-data (%s)",
                 custom_char_uuid,
             )
@@ -545,9 +548,9 @@ class DeLonghiBleProvisioner:
                 "ble_pair_complete within 60 seconds."
             )
 
-        _LOGGER.info(
-            "BLE Phase 1: sending SessionCmd1 over live connection  mac=%s  pin=%s",
-            self._mac, pin,
+        _LOGGER.debug(
+            "BLE Phase 1: sending SessionCmd1 over live connection  mac=%s",
+            self._mac,
         )
 
         session_key = compute_session_key(
@@ -610,11 +613,11 @@ class DeLonghiBleProvisioner:
         """
         last_exc = None
         for attempt in range(1, 3):
-            _LOGGER.info("BLE pair attempt %d/2 for MAC %s with PIN %r...", attempt, self._mac, pin)
+            _LOGGER.info("BLE pair attempt %d/2 for MAC %s...", attempt, self._mac)
             try:
                 state = await self.async_phase0()
                 await self.async_phase1(state, pin, ssid=ssid, password=password)
-                _LOGGER.info("BLE pair SUCCESS with PIN %r", pin)
+                _LOGGER.info("BLE pair SUCCESS for MAC %s", self._mac)
                 return getattr(state, "machine_id", "")
             except Exception as exc:
                 last_exc = exc
@@ -859,7 +862,7 @@ class DeLonghiBleProvisioner:
                             self._hass, addr.upper(), connectable=True
                         )
                         if device is not None:
-                            _LOGGER.warning("BLE: found target machine %s in scanner cache!", device.address)
+                            _LOGGER.debug("BLE: found target machine %s in scanner cache!", device.address)
                             return device
 
                 # ── 2. Wait for specific MAC advertisement ──────────────────────
@@ -1041,12 +1044,12 @@ class DeLonghiBleProvisioner:
         The app reads GATT descriptor 0x2901 (User Description) on each characteristic.
         The descriptor string specifies the endpoint: "prov-session", "prov-config", "proto-ver".
         """
-        _LOGGER.warning("BLE: resolving endpoint names via 0x2901 descriptors...")
+        _LOGGER.debug("BLE: resolving endpoint names via 0x2901 descriptors...")
         uuid_map = {}
 
         for service in client.services:
             for char in service.characteristics:
-                _LOGGER.warning(
+                _LOGGER.debug(
                     "BLE Char discovered: uuid=%s  props=%s  handle=%d",
                     char.uuid, char.properties, char.handle,
                 )
@@ -1056,7 +1059,7 @@ class DeLonghiBleProvisioner:
                             val_bytes = await client.read_gatt_descriptor(desc.handle)
                             name = val_bytes.decode("utf-8", errors="ignore").strip()
                             uuid_map[name] = char.uuid
-                            _LOGGER.warning(
+                            _LOGGER.debug(
                                 "BLE endpoint mapping: descriptor=%r -> char_uuid=%s (handle %d, props=%s)",
                                 name, char.uuid, char.handle, char.properties,
                             )
@@ -1064,11 +1067,11 @@ class DeLonghiBleProvisioner:
                             _LOGGER.debug("Could not read 0x2901 desc on %s: %s", char.uuid, exc)
 
         if "prov-session" in uuid_map:
-            _LOGGER.warning("BLE: found prov-session via 0x2901 descriptor -> %s", uuid_map["prov-session"])
+            _LOGGER.debug("BLE: found prov-session via 0x2901 descriptor -> %s", uuid_map["prov-session"])
             return uuid_map["prov-session"]
 
         # Fallback if descriptors could not be read
-        _LOGGER.warning("BLE: 0x2901 descriptor mapping incomplete (found: %s) — falling back to 021aff51", uuid_map)
+        _LOGGER.debug("BLE: 0x2901 descriptor mapping incomplete (found: %s) — falling back to 021aff51", uuid_map)
         for service in client.services:
             for char in service.characteristics:
                 if char.uuid.lower() == PROV_SESSION_UUID.lower():
@@ -1119,7 +1122,7 @@ class DeLonghiBleProvisioner:
             try:
                 await client.start_notify(target_char, _on_notify)
                 use_notify = True
-                _LOGGER.warning("BLE: enabled notifications on %s", char_uuid)
+                _LOGGER.debug("BLE: enabled notifications on %s", char_uuid)
             except Exception as exc:
                 _LOGGER.debug("start_notify failed on %s: %s", char_uuid, exc)
 
@@ -1132,7 +1135,7 @@ class DeLonghiBleProvisioner:
             # Always use response=False to prevent Invalid PDU (0x04) errors on ESP32 protocomm endpoints.
             try:
                 if len(data) > max_chunk:
-                    _LOGGER.warning(
+                    _LOGGER.debug(
                         "BLE: payload (%d B) > max_chunk (%d B, MTU=%d) — chunking write (response=False)",
                         len(data), max_chunk, mtu_val,
                     )
@@ -1142,11 +1145,11 @@ class DeLonghiBleProvisioner:
                         await asyncio.sleep(0.02)
                 else:
                     await client.write_gatt_char(target_char, bytearray(data), response=False)
-                _LOGGER.warning("BLE: wrote %d bytes (response=False) to %s", len(data), char_uuid)
+                _LOGGER.debug("BLE: wrote %d bytes (response=False) to %s", len(data), char_uuid)
             except Exception as exc:
-                _LOGGER.warning("BLE: write with response=False failed on %s (%s) — retrying with response=True", char_uuid, exc)
+                _LOGGER.debug("BLE: write with response=False failed on %s (%s) — retrying with response=True", char_uuid, exc)
                 await client.write_gatt_char(target_char, bytearray(data), response=True)
-                _LOGGER.warning("BLE: wrote %d bytes (response=True) to %s", len(data), char_uuid)
+                _LOGGER.debug("BLE: wrote %d bytes (response=True) to %s", len(data), char_uuid)
 
         if use_notify:
             try:
@@ -1155,7 +1158,7 @@ class DeLonghiBleProvisioner:
                     await client.stop_notify(target_char)
                 except Exception:
                     pass
-                _LOGGER.warning("BLE: received %d bytes via notification from %s!", len(resp), char_uuid)
+                _LOGGER.debug("BLE: received %d bytes via notification from %s!", len(resp), char_uuid)
                 return resp
             except asyncio.TimeoutError:
                 pass
@@ -1172,14 +1175,14 @@ class DeLonghiBleProvisioner:
                 if len(r) > 0:
                     latest_resp = r
                     if prev_resp and r == prev_resp:
-                        _LOGGER.warning(
+                        _LOGGER.debug(
                             "BLE: read returned cached previous response (%d B) on attempt %d — waiting for new response...",
                             len(r), attempt,
                         )
                         continue
-                    _LOGGER.warning(
-                        "BLE: read %d bytes directly from GATT char %s on attempt %d (hex: %s)",
-                        len(r), char_uuid, attempt, r.hex(),
+                    _LOGGER.debug(
+                        "BLE: read %d bytes directly from GATT char %s on attempt %d",
+                        len(r), char_uuid, attempt,
                     )
                     return r
             except Exception as exc:
@@ -1237,18 +1240,16 @@ async def async_aws_confirm_pairing(
     import json
     import aiohttp
 
-    from .const import AWS_REST_URL
-
     token = await hass.async_add_executor_job(api.get_fresh_token)
-    url     = f"{AWS_REST_URL}/devices/{machine_id}/pairing"
+    url = f"{AWS_REST_URL}/devices/{machine_id}/pairing"
     headers = {
         "Authorization": f"Bearer {token}",
-        "source":        "mycoffeelounge",
-        "Content-Type":  "application/json",
+        "source": AWS_REST_SOURCE_HEADER,
+        "Content-Type": "application/json",
     }
     payload = {"pairingCode": pin}
 
-    _LOGGER.info("AWS pair: POST %s  body=%s", url, payload)
+    _LOGGER.debug("AWS pair: POST /devices/%s/pairing", mask_serial(machine_id))
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
@@ -1258,7 +1259,7 @@ async def async_aws_confirm_pairing(
                 timeout=aiohttp.ClientTimeout(total=30),
             ) as resp:
                 body = await resp.text()
-                _LOGGER.info("AWS pair response: HTTP %d  %s", resp.status, body[:400])
+                _LOGGER.debug("AWS pair response: HTTP %d", resp.status)
 
                 parsed_body = None
                 try:
@@ -1270,7 +1271,10 @@ async def async_aws_confirm_pairing(
                 if parsed_body is not None:
                     token_candidates = _find_token_like_fields(parsed_body)
                     if token_candidates:
-                        _LOGGER.info("AWS pair response contained token-like field(s): %s", token_candidates)
+                        _LOGGER.debug(
+                            "AWS pair response contained token-like key(s): %s",
+                            sorted(token_candidates.keys()),
+                        )
 
                 ok = resp.status in (200, 201, 202)
                 return {

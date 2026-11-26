@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="custom_components/delonghi_coffee/logo.png" width="180" alt="De'Longhi Coffee Lounge Integration Logo" />
+  <img src="custom_components/delonghi_coffee/brand/logo.png" width="180" alt="De'Longhi Coffee Lounge Integration Logo" />
 </p>
 
 # De'Longhi Coffee Lounge Integration for Home Assistant
@@ -19,9 +19,10 @@ Custom integration for Home Assistant providing full real-time telemetry, status
 ## ✨ Features
 
 - ⚡ **Real-Time Telemetry (Push):** Immediate state updates via persistent AWS IoT MQTT5 push connection.
+- 🔐 **Passwordless Session Rotation:** Uses Gigya `sessionToken` + `sessionSecret` (`accounts.getJWT`, 90-day JWT) after initial login — your password is never persisted in Home Assistant.
 - 🎛️ **5 Interactive Select Controls:** Temperature, auto turn-off delay, water hardness, grind setting (granulometry), active profile.
 - 🔘 **8 Interactive Switches:** Audio beeps, energy saving, cup warmer plate, auto shut-off, remote power-on lock, water filter installed, 24h clock, external LED.
-- 📊 **16 Telemetry & Statistic Sensors:** Live status, beverage progress, total coffees, water volume (descale & lifetime), descale/filter counters, maintenance percentages.
+- 📊 **Telemetry & Brewing Statistics Sensors:** Live status, beverage progress, total coffees & recipe counters (`BrewingStatisticsTotals`), time-of-day buckets, water volume (with configurable flowmeter calibration), descale/filter counters, maintenance percentages.
 - 🚨 **44 Binary Sensors & Alarms:** Complete breakdown of machine alarms, peripherals, accessories, and settings status.
 - 🔵 **Bluetooth LE (BLE) Pairing Service:** Built-in `delonghi_coffee.ble_pair` service to pair unprovisioned/reset machines via Bluetooth.
 
@@ -57,9 +58,9 @@ Custom integration for Home Assistant providing full real-time telemetry, status
 | Entity | Options | Description |
 |---|---|---|
 | `select.coffee_temperature` | Low, Medium, High | Writable coffee temperature setting |
-| `select.auto_turn_off_time` | 15 min, 30 min, 60 min, 180 min | Writable auto shut-off delay |
-| `select.water_hardness` | Very Soft, Soft, Medium, Hard | Writable water hardness level |
-| `select.grind_setting` | 1 - 7 | Writable grinder setting (Granulometry) |
+| `select.auto_turn_off_time` | 15 min, 30 min, 1 hour, 3 hours | Writable auto shut-off delay |
+| `select.water_hardness` | Soft, Medium, Hard, Very Hard | Writable water hardness level |
+| `select.grind_setting` | 0.5 - 7.0 (0.5 steps) | Grind setting (Granulometry; read-only on `Manual` grinder models like ECAM47080) |
 | `select.active_profile` | Profile 1 - 4 | Active user profile on machine |
 
 ---
@@ -92,11 +93,13 @@ Custom integration for Home Assistant providing full real-time telemetry, status
 | `sensor.descale_level` | % | Calc counter fill level percentage before descale |
 | `sensor.grounds_container_level` | % | Capacity level of grounds container |
 | `sensor.water_filter_level` | % | Remaining filter capacity percentage |
-| `sensor.grind_setting` | 1 - 7 | Current grind setting |
+| `sensor.grind_setting` | 0.5 - 7.0 | Current grind setting |
 | `sensor.coffee_temperature_setting` | 0 - 2 | Current coffee temperature level |
 | `sensor.active_user_profile` | 1 - 4 | Active user profile number |
-| `sensor.lan_ip` | IP Address | Machine IP on local Wi-Fi |
-| `sensor.model` | Text | Machine model identifier |
+| `sensor.lan_ip` | IP Address | Machine IP on local Wi-Fi (Diagnostic) |
+| `sensor.model` | Text | Machine model identifier (Diagnostic) |
+
+On compatible machines (such as `ECAM47080` reporting `MachineStatisticTypes: ["Beverage", "Machine"]`), enabling **Brewing statistics** in **Configure** also exposes lifetime totals (`brew_count`, `stopped_brew_count`, `brewing_error_count`), `hot_brew_count` / `cold_brew_count`, disabled-by-default per-recipe counters, and `brewing_hours` time-of-day buckets.
 
 ---
 

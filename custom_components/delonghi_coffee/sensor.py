@@ -1,15 +1,8 @@
-"""Sensor platform for De'Longhi Coffee (Coffee Lounge / Daedalus, MQTT push).
-
-All values come from three AWS IoT device-shadow topics that the machine pushes
-automatically (confirmed working 2026-08-11 with client-id prefix
-'dlg-appliance-kit-android-{uuid}'):
-
-  MachineStatus    → state.reported  (live status, alarms, peripherals, …)
-  MachineCapabilities → state.reported (model/firmware/feature flags, static)
-  MachineSettings  → state.reported  (maintenance counters, user settings)
-"""
+"""Sensor platform for De'Longhi Coffee (Coffee Lounge / Daedalus, MQTT push)."""
 
 from __future__ import annotations
+
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -18,70 +11,49 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfVolume
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, SIGNAL_UPDATE
+from .const import (
+    BREWING_CLUSTER_KEYS,
+    BREWING_STATISTICS_KEYS,
+    DEFAULT_WATER_PULSES_PER_LITER,
+    DOMAIN,
+    SIGNAL_UPDATE,
+)
+from .entity import DeLonghiPushEntity
+from .statistics import BrewingStatistics, recipe_translation_key
+
+_MAX_RECIPE_SENSORS = 256
 
 
-class DeLonghiPushEntity(SensorEntity):
-    """Base class: listens for MQTT shadow push updates for this machine."""
-
-    _attr_should_poll = False
-    _attr_has_entity_name = True
-
-    def __init__(self, mqtt_client, device_info) -> None:
-        self._mqtt = mqtt_client
-        self._device_info = device_info
-        self._machine_name = device_info["machineName"]
-
-    async def async_added_to_hass(self) -> None:
-        signal = SIGNAL_UPDATE.format(machine_name=self._machine_name)
-        self.async_on_remove(
-            async_dispatcher_connect(self.hass, signal, self._handle_update)
-        )
-
-    def _handle_update(self) -> None:
-        self.schedule_update_ha_state()
-
-    @property
-    def device_info(self):
-        caps = self._mqtt.data.get("capabilities", {})
-        return {
-            "identifiers": {(DOMAIN, self._machine_name)},
-            "name": "De'Longhi Coffee Lounge",
-            "manufacturer": "De'Longhi",
-            "model": caps.get("MachineModelUI") or self._device_info.get("machineModel"),
-            "serial_number": caps.get("SN") or self._device_info.get("serialNumber"),
-            "sw_version": caps.get("FWUIVersion"),
-            "hw_version": caps.get("FWMainboardVersion"),
-            "connections": (
-                {("mac", caps["MAC"])} if caps.get("MAC") else set()
-            ),
-        }
+class DeLonghiSensorBase(DeLonghiPushEntity, SensorEntity):
+    """Base class for De'Longhi sensor entities."""
 
 
 # ---------------------------------------------------------------------------
-# Status sensors  (source: MachineStatus shadow)
+# Status sensors (source: MachineStatus shadow)
 # ---------------------------------------------------------------------------
 
-class DeLonghiStatusSensor(DeLonghiPushEntity):
-    """Current machine status string: Standby / Initialization / Busy / …"""
+
+class DeLonghiStatusSensor(DeLonghiSensorBase):
+    """Current machine status string: Standby / Initialization / Busy / ..."""
 
     _attr_icon = "mdi:coffee-maker"
     _attr_translation_key = "status"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_status"
 
     @property
-    def native_value(self):
+    def native_value(self) -> str | None:
         return self._mqtt.data.get("status", {}).get("Status")
 
     @property
-    def extra_state_attributes(self):
+    def extra_state_attributes(self) -> dict[str, Any]:
         status = self._mqtt.data.get("status", {})
         return {
             "step_description": status.get("StepDescr"),
@@ -89,68 +61,69 @@ class DeLonghiStatusSensor(DeLonghiPushEntity):
             "function_progress": status.get("CurrFuncProgress"),
             "beverage_dispensing_pct": status.get("BeverageDispensing"),
             "exit_beverage_with_error": status.get("ExitBeverageWithError"),
-            "lan_ip": status.get("LanIpAddress"),
         }
 
 
-class DeLonghiBeverageProgressSensor(DeLonghiPushEntity):
-    """Beverage dispensing progress (0–100 %)."""
+class DeLonghiBeverageProgressSensor(DeLonghiSensorBase):
+    """Beverage dispensing progress (0-100 %)."""
 
     _attr_icon = "mdi:coffee"
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "beverage_progress"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_beverage_progress"
 
     @property
-    def native_value(self):
+    def native_value(self) -> int | None:
         return self._mqtt.data.get("status", {}).get("BeverageDispensing")
 
 
-class DeLonghiLanIpSensor(DeLonghiPushEntity):
+class DeLonghiLanIpSensor(DeLonghiSensorBase):
     """Machine's current LAN IP, as reported by the machine itself."""
 
     _attr_icon = "mdi:ip-network"
     _attr_translation_key = "lan_ip"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_lan_ip"
 
     @property
-    def native_value(self):
+    def native_value(self) -> str | None:
         return self._mqtt.data.get("status", {}).get("LanIpAddress")
 
 
 # ---------------------------------------------------------------------------
-# Capabilities sensors  (source: MachineCapabilities shadow, mostly static)
+# Capabilities sensors (source: MachineCapabilities shadow)
 # ---------------------------------------------------------------------------
 
-class DeLonghiModelSensor(DeLonghiPushEntity):
+
+class DeLonghiModelSensor(DeLonghiSensorBase):
     """Model / firmware info from the Capabilities shadow."""
 
     _attr_icon = "mdi:information-outline"
     _attr_translation_key = "model"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_model"
 
     @property
-    def native_value(self):
+    def native_value(self) -> str | None:
         caps = self._mqtt.data.get("capabilities", {})
-        return caps.get("MachineModelUI") or self._device_info.get("machineModel")
+        return self._device_info.get("machineModel") or caps.get("MachineModelUI")
 
     @property
-    def extra_state_attributes(self):
+    def extra_state_attributes(self) -> dict[str, Any]:
         caps = self._mqtt.data.get("capabilities", {})
         return {
-            "serial_number": caps.get("SN") or self._device_info.get("serialNumber"),
-            "sku": caps.get("SKU") or self._device_info.get("sku"),
-            "mac_address": caps.get("MAC"),
+            "machine_model_ui": caps.get("MachineModelUI"),
+            "machine_model_main": caps.get("MachineModelMain"),
             "fw_ui_version": caps.get("FWUIVersion"),
             "fw_mainboard_version": caps.get("FWMainboardVersion"),
             "fw_wifi_version": caps.get("FWWiFiVersion"),
@@ -164,213 +137,148 @@ class DeLonghiModelSensor(DeLonghiPushEntity):
 
 
 # ---------------------------------------------------------------------------
-# Maintenance / settings sensors  (source: MachineSettings shadow)
+# Maintenance / settings sensors (source: MachineSettings shadow)
 # ---------------------------------------------------------------------------
 
-class DeLonghiDescalePercentSensor(DeLonghiPushEntity):
-    """Descale fill level — how full the calc counter is (0–100 %).
-    The machine triggers an alarm when this reaches 100 %.
-    Source: MachineSettings.NotEditable.DecalPerc
-    """
 
+class _DeLonghiNotEditableSensor(DeLonghiSensorBase):
+    _source_key: str
+
+    def _not_editable(self) -> dict[str, Any]:
+        return self._mqtt.data.get("settings", {}).get("NotEditable", {})
+
+    @property
+    def native_value(self) -> Any:
+        return self._not_editable().get(self._source_key)
+
+
+class DeLonghiDescalePercentSensor(_DeLonghiNotEditableSensor):
+    """Descale fill level (0-100 %)."""
+
+    _source_key = "DecalPerc"
     _attr_icon = "mdi:water-alert"
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "descale_pct"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_descale_pct"
 
-    @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("DecalPerc")
-        )
 
+class DeLonghiGroundCntPercentSensor(_DeLonghiNotEditableSensor):
+    """Grounds container fill level (0-100 %)."""
 
-class DeLonghiGroundCntPercentSensor(DeLonghiPushEntity):
-    """Grounds container fill level (0–100 %).
-    The machine shows an alarm when this reaches 100 %.
-    Source: MachineSettings.NotEditable.GroundCntPerc
-    """
-
+    _source_key = "GroundCntPerc"
     _attr_icon = "mdi:coffee-outline"
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "grounds_pct"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_grounds_pct"
 
-    @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("GroundCntPerc")
-        )
 
+class DeLonghiFilterPercentSensor(_DeLonghiNotEditableSensor):
+    """Water filter usage level (0-100 %)."""
 
-class DeLonghiFilterPercentSensor(DeLonghiPushEntity):
-    """Water filter usage level (0–100 %).
-    Source: MachineSettings.NotEditable.FilterUsagePerc
-    """
-
+    _source_key = "FilterUsagePerc"
     _attr_icon = "mdi:water-check"
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "filter_pct"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_filter_pct"
 
-    @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("FilterUsagePerc")
-        )
 
+class DeLonghiCoffeeGroundsCountSensor(_DeLonghiNotEditableSensor):
+    """Total grounds container cycle count (CoffeeGroundsCnt)."""
 
-class DeLonghiCoffeeGroundsCountSensor(DeLonghiPushEntity):
-    """Total grounds container cycle count (CoffeeGroundsCnt).
-
-    NOTE: This is NOT the total number of beverages. CoffeeGroundsCnt counts
-    the number of grounds-deposit cycles (each double espresso = 2 units).
-    The machine does NOT expose a simple beverage counter via MQTT shadow;
-    the Statistics shadow returns notImplemented on ECAM472.85.MB.
-    Source: MachineSettings.NotEditable.CoffeeGroundsCnt
-    """
-
+    _source_key = "CoffeeGroundsCnt"
     _attr_icon = "mdi:coffee-maker-outline"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_translation_key = "grounds_count"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_grounds_count"
 
-    @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("CoffeeGroundsCnt")
-        )
 
+class DeLonghiGranulometrySensor(_DeLonghiNotEditableSensor):
+    """Current grind fineness setting (0.5 = finest, 7.0 = coarsest)."""
 
-class DeLonghiGranulometrySensor(DeLonghiPushEntity):
-    """Current grind fineness setting (1 = finest, 7 = coarsest).
-    Source: MachineSettings.NotEditable.Granulometry
-    """
-
+    _source_key = "Granulometry"
     _attr_icon = "mdi:grain"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "granulometry"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_granulometry"
 
     @property
     def native_value(self) -> float | None:
-        val = (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("Granulometry")
-        )
+        val = super().native_value
         if val is None:
             return None
-        # Internal value 7 = physical dial setting 3.5 (1-7 scale in 0.5 increments)
         return round(val / 2.0, 1)
 
 
-class DeLonghiCoffeeTempSensor(DeLonghiPushEntity):
-    """Coffee temperature setting (0 = low, 1 = medium, 2 = high).
-    Source: MachineSettings.Editable.CoffeeTemp
-    """
+class DeLonghiCoffeeTempSensor(DeLonghiSensorBase):
+    """Coffee temperature setting (0 = low, 1 = medium, 2 = high)."""
 
     _attr_icon = "mdi:thermometer"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "coffee_temp"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_coffee_temp"
 
     @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("Editable", {})
-            .get("CoffeeTemp")
-        )
+    def native_value(self) -> int | None:
+        return self._mqtt.data.get("settings", {}).get("Editable", {}).get("CoffeeTemp")
 
 
-class DeLonghiHeaterPulsesSensor(DeLonghiPushEntity):
-    """Internal heater pulses since last descale (used by machine for descale calculation).
-    Source: MachineSettings.NotEditable.WaterCalcQty (RelHeaterWaterPulseCnt)
-    NOTE: Resets to 0 after each descale cycle.
-    """
+class DeLonghiHeaterPulsesSensor(_DeLonghiNotEditableSensor):
+    """Internal heater pulses since last descale."""
 
+    _source_key = "WaterCalcQty"
     _attr_icon = "mdi:pulse"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "water_total"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_water_total"
 
     @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("WaterCalcQty")
-        )
-
-    @property
-    def extra_state_attributes(self):
-        ne = self._mqtt.data.get("settings", {}).get("NotEditable", {})
+    def extra_state_attributes(self) -> dict[str, Any]:
+        ne = self._not_editable()
         return {
             "milk_clean_count": ne.get("MilkCleanCnt"),
             "filter_total_count": ne.get("FilterTotCnt"),
         }
 
 
-class DeLonghiFlowmeterPulsesSensor(DeLonghiPushEntity):
-    """Raw water pump flowmeter pulses over machine lifetime.
-    Source: MachineSettings.NotEditable.WaterTotQty
-    """
+class DeLonghiFlowmeterPulsesSensor(_DeLonghiNotEditableSensor):
+    """Raw water pump flowmeter pulses over machine lifetime."""
 
+    _source_key = "WaterTotQty"
     _attr_icon = "mdi:counter"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_translation_key = "water_lifetime"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_water_lifetime"
 
-    @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("WaterTotQty")
-        )
 
-
-class DeLonghiWaterVolumeLitersSensor(DeLonghiPushEntity):
-    """Calculated total water volume in Litres over machine lifetime.
-    Source: MachineSettings.NotEditable.WaterTotQty / 2500 (standard De'Longhi flowmeter calibration).
-    Compatible with Home Assistant Energy/Water Dashboard!
-    """
+class DeLonghiWaterVolumeLitersSensor(DeLonghiSensorBase):
+    """Calculated total water volume in Litres over machine lifetime."""
 
     _attr_icon = "mdi:water"
     _attr_device_class = SensorDeviceClass.WATER
@@ -378,91 +286,164 @@ class DeLonghiWaterVolumeLitersSensor(DeLonghiPushEntity):
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_translation_key = "water_volume_liters"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(
+        self,
+        mqtt_client: Any,
+        device_info: dict[str, Any],
+        pulses_per_liter: int = DEFAULT_WATER_PULSES_PER_LITER,
+    ) -> None:
         super().__init__(mqtt_client, device_info)
+        self._pulses_per_liter = max(1, pulses_per_liter)
         self._attr_unique_id = f"{self._machine_name}_water_volume_liters"
 
     @property
     def native_value(self) -> float | None:
-        pulses = (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("WaterTotQty")
-        )
+        pulses = self._mqtt.data.get("settings", {}).get("NotEditable", {}).get("WaterTotQty")
         if pulses is None:
             return None
-        # Convert flowmeter pulses to Litres (~2500 pulses per Litre)
-        return round(pulses / 2500.0, 1)
+        return round(pulses / float(self._pulses_per_liter), 1)
 
 
-class DeLonghiDescaleCountSensor(DeLonghiPushEntity):
-    """Total number of completed descale cycles.
-    Source: MachineSettings.NotEditable.CalcTotCnt
-    """
+class DeLonghiDescaleCountSensor(_DeLonghiNotEditableSensor):
+    """Total number of completed descale cycles."""
 
+    _source_key = "CalcTotCnt"
     _attr_icon = "mdi:counter"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_translation_key = "descale_count"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_descale_count"
 
-    @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("CalcTotCnt")
-        )
 
+class DeLonghiFilterChangeCountSensor(_DeLonghiNotEditableSensor):
+    """Total number of water filter changes."""
 
-class DeLonghiFilterChangeCountSensor(DeLonghiPushEntity):
-    """Total number of water filter changes.
-    Source: MachineSettings.NotEditable.FilterTotCnt
-    """
-
+    _source_key = "FilterTotCnt"
     _attr_icon = "mdi:counter"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_translation_key = "filter_change_count"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_filter_change_count"
 
-    @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("NotEditable", {})
-            .get("FilterTotCnt")
-        )
 
-
-class DeLonghiActiveProfileSensor(DeLonghiPushEntity):
-    """Currently active user profile (1-4).
-    Source: MachineSettings.Editable.SetProfile
-    """
+class DeLonghiActiveProfileSensor(DeLonghiSensorBase):
+    """Currently active user profile (1-4)."""
 
     _attr_icon = "mdi:account-circle-outline"
     _attr_translation_key = "active_profile_sensor"
 
-    def __init__(self, mqtt_client, device_info) -> None:
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_active_profile_sensor"
 
     @property
-    def native_value(self):
-        return (
-            self._mqtt.data.get("settings", {})
-            .get("Editable", {})
-            .get("SetProfile")
-        )
+    def native_value(self) -> int | None:
+        return self._mqtt.data.get("settings", {}).get("Editable", {}).get("SetProfile")
+
+
+# ---------------------------------------------------------------------------
+# Brewing statistics sensors (source: BrewingStatisticsTotals shadow)
+# ---------------------------------------------------------------------------
+
+
+class _DeLonghiStatsSensor(DeLonghiSensorBase):
+    def _stats(self) -> BrewingStatistics | None:
+        stats = self._mqtt.data.get("statistics")
+        return stats if isinstance(stats, BrewingStatistics) else None
+
+
+class DeLonghiBrewingStatisticSensor(_DeLonghiStatsSensor):
+    """Lifetime brewing counter (Brew / Stopped / InError)."""
+
+    _attr_icon = "mdi:coffee"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any], *, key: str) -> None:
+        super().__init__(mqtt_client, device_info)
+        self._key = key
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{self._machine_name}_{key}"
+
+    @property
+    def native_value(self) -> int | None:
+        stats = self._stats()
+        return stats.counters.get(self._key) if stats else None
+
+
+class DeLonghiClusterBrewCountSensor(_DeLonghiStatsSensor):
+    """Hot or cold lifetime brew counter."""
+
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any], *, key: str) -> None:
+        super().__init__(mqtt_client, device_info)
+        self._key = key
+        self._attr_translation_key = key
+        self._attr_icon = "mdi:coffee" if key == "hot_brew_count" else "mdi:snowflake"
+        self._attr_unique_id = f"{self._machine_name}_{key}"
+
+
+class DeLonghiBrewingHoursSensor(_DeLonghiStatsSensor):
+    """Time-of-day brew count buckets exposed as diagnostic attributes."""
+
+    _attr_icon = "mdi:clock-outline"
+    _attr_translation_key = "brewing_hours"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
+        super().__init__(mqtt_client, device_info)
+        self._attr_unique_id = f"{self._machine_name}_brewing_hours"
+
+    @property
+    def native_value(self) -> int | None:
+        buckets = self.extra_state_attributes
+        return len(buckets) if buckets else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, int]:
+        stats = self._stats()
+        return dict(stats.time_of_day) if stats else {}
+
+
+class DeLonghiRecipeBrewCountSensor(_DeLonghiStatsSensor):
+    """Lifetime brew counter for one recipe ID."""
+
+    _attr_icon = "mdi:coffee-outline"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any], *, recipe_id: int) -> None:
+        super().__init__(mqtt_client, device_info)
+        self._recipe_id = recipe_id
+        self._object_id = f"recipe_{recipe_id}_brew_count"
+        self._attr_unique_id = f"{self._machine_name}_{self._object_id}"
+        self._attr_extra_state_attributes = {"recipe_id": recipe_id}
+
+        model = device_info.get("machineModel") or self._mqtt.data.get("capabilities", {}).get("MachineModelUI")
+        mapped = recipe_translation_key(model, recipe_id)
+        self._attr_translation_key = mapped or "recipe_brew_count"
+        if mapped is None:
+            self._attr_translation_placeholders = {"recipe_id": str(recipe_id)}
+
+    @property
+    def suggested_object_id(self) -> str:
+        return self._object_id
+
+    @property
+    def native_value(self) -> int | None:
+        stats = self._stats()
+        return stats.recipes.get(self._recipe_id) if stats else None
 
 
 # ---------------------------------------------------------------------------
 # Platform setup
 # ---------------------------------------------------------------------------
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
@@ -470,29 +451,74 @@ async def async_setup_entry(
     data = hass.data[DOMAIN][entry.entry_id]
     mqtt_client = data["mqtt"]
     device_info = data["device_info"]
+    pulses_per_liter = data.get("water_pulses_per_liter", DEFAULT_WATER_PULSES_PER_LITER)
+    enable_statistics = bool(data.get("enable_statistics", True))
 
     async_add_entities(
         [
-            # Status (MachineStatus shadow)
             DeLonghiStatusSensor(mqtt_client, device_info),
             DeLonghiBeverageProgressSensor(mqtt_client, device_info),
             DeLonghiLanIpSensor(mqtt_client, device_info),
-            # Capabilities (static device info)
             DeLonghiModelSensor(mqtt_client, device_info),
-            # Maintenance percentages (MachineSettings.NotEditable.*Perc)
             DeLonghiDescalePercentSensor(mqtt_client, device_info),
             DeLonghiGroundCntPercentSensor(mqtt_client, device_info),
             DeLonghiFilterPercentSensor(mqtt_client, device_info),
-            # Counters (MachineSettings.NotEditable)
             DeLonghiCoffeeGroundsCountSensor(mqtt_client, device_info),
             DeLonghiFlowmeterPulsesSensor(mqtt_client, device_info),
-            DeLonghiWaterVolumeLitersSensor(mqtt_client, device_info),
+            DeLonghiWaterVolumeLitersSensor(mqtt_client, device_info, pulses_per_liter=pulses_per_liter),
             DeLonghiHeaterPulsesSensor(mqtt_client, device_info),
             DeLonghiDescaleCountSensor(mqtt_client, device_info),
             DeLonghiFilterChangeCountSensor(mqtt_client, device_info),
-            # Settings read-only (also controlled via select/switch entities)
             DeLonghiGranulometrySensor(mqtt_client, device_info),
             DeLonghiCoffeeTempSensor(mqtt_client, device_info),
             DeLonghiActiveProfileSensor(mqtt_client, device_info),
         ]
+    )
+
+    if not enable_statistics:
+        return
+
+    added_counters: set[str] = set()
+    added_clusters: set[str] = set()
+    added_recipes: set[int] = set()
+    added_hours = False
+
+    @callback
+    def _discover_statistics_entities() -> None:
+        nonlocal added_hours
+        stats = mqtt_client.data.get("statistics")
+        if not isinstance(stats, BrewingStatistics):
+            return
+
+        new: list[SensorEntity] = []
+        for key in BREWING_STATISTICS_KEYS.values():
+            if key in stats.counters and key not in added_counters:
+                added_counters.add(key)
+                new.append(DeLonghiBrewingStatisticSensor(mqtt_client, device_info, key=key))
+
+        for key in BREWING_CLUSTER_KEYS.values():
+            if key in stats.clusters and key not in added_clusters:
+                added_clusters.add(key)
+                new.append(DeLonghiClusterBrewCountSensor(mqtt_client, device_info, key=key))
+
+        if stats.time_of_day and not added_hours:
+            added_hours = True
+            new.append(DeLonghiBrewingHoursSensor(mqtt_client, device_info))
+
+        for recipe_id in sorted(stats.recipes):
+            if recipe_id in added_recipes or len(added_recipes) >= _MAX_RECIPE_SENSORS:
+                continue
+            added_recipes.add(recipe_id)
+            new.append(DeLonghiRecipeBrewCountSensor(mqtt_client, device_info, recipe_id=recipe_id))
+
+        if new:
+            async_add_entities(new)
+
+    _discover_statistics_entities()
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass,
+            SIGNAL_UPDATE.format(machine_name=device_info["machineName"]),
+            _discover_statistics_entities,
+        )
     )

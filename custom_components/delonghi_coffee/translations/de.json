@@ -3,15 +3,22 @@
     "step": {
       "user": {
         "title": "De'Longhi Coffee Lounge Anmeldung",
-        "description": "Gib die Zugangsdaten ein, die du in der De'Longhi Coffee Lounge App verwendest.",
+        "description": "Gib die Zugangsdaten ein, die du in der De'Longhi Coffee Lounge App verwendest. Dein Passwort wird nur für die Anmeldung verwendet und nicht gespeichert.",
         "data": {
           "email": "E-Mail",
           "password": "Passwort"
         }
       },
+      "device": {
+        "title": "Kaffeemaschine auswählen",
+        "description": "In diesem Konto wurden mehrere Maschinen gefunden. Wähle die Maschine aus, die du hinzufügen möchtest.",
+        "data": {
+          "device": "Maschine"
+        }
+      },
       "reauth_confirm": {
         "title": "De'Longhi Coffee Lounge Passwort erneut eingeben",
-        "description": "Dein gespeichertes Login für {email} wurde von De'Longhis Servern abgelehnt (z. B. Passwort geändert). Gib dein Passwort erneut ein.",
+        "description": "Deine Sitzung für {email} ist abgelaufen oder wurde von De'Longhis Servern abgelehnt. Gib dein Passwort einmalig ein, um eine neue Sitzung zu starten.",
         "data": {
           "password": "Passwort"
         }
@@ -24,8 +31,20 @@
       "unknown": "Unerwarteter Fehler"
     },
     "abort": {
-      "already_configured": "Dieses Konto ist bereits eingerichtet",
+      "already_configured": "Diese Maschine ist bereits eingerichtet",
       "reauth_successful": "Erneute Anmeldung war erfolgreich"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "De'Longhi Coffee Lounge Optionen",
+        "description": "Optionale Brühstatistiken und Kalibrierung des Wasser-Flowmeters konfigurieren.",
+        "data": {
+          "enable_statistics": "Brühstatistiken aktivieren (BrewingStatisticsTotals-Shadow)",
+          "water_pulses_per_liter": "Flowmeter-Impulse pro Liter (Wasserverbrauch)"
+        }
+      }
     }
   },
   "entity": {
@@ -77,6 +96,51 @@
       },
       "active_profile_sensor": {
         "name": "Aktives Benutzerprofil"
+      },
+      "brew_count": {
+        "name": "Bezüge gesamt"
+      },
+      "stopped_brew_count": {
+        "name": "Abgebrochene Bezüge"
+      },
+      "brewing_error_count": {
+        "name": "Fehlerhafte Bezüge"
+      },
+      "hot_brew_count": {
+        "name": "Heiße Bezüge gesamt"
+      },
+      "cold_brew_count": {
+        "name": "Kalte Bezüge gesamt"
+      },
+      "brewing_hours": {
+        "name": "Brühzeiten nach Uhrzeit"
+      },
+      "recipe_brew_count": {
+        "name": "Rezept {recipe_id} Bezüge"
+      },
+      "recipe_filter_coffee_brew_count": {
+        "name": "Filterkaffee Bezüge"
+      },
+      "recipe_cappuccino_brew_count": {
+        "name": "Cappuccino Bezüge"
+      },
+      "recipe_latte_macchiato_brew_count": {
+        "name": "Latte Macchiato Bezüge"
+      },
+      "recipe_cafe_con_leche_brew_count": {
+        "name": "Café con leche Bezüge"
+      },
+      "recipe_mild_filter_brew_count": {
+        "name": "Milder Filterkaffee Bezüge"
+      },
+      "recipe_caffe_crema_brew_count": {
+        "name": "Caffè Crema Bezüge"
+      },
+      "recipe_black_eye_brew_count": {
+        "name": "Black Eye Bezüge"
+      },
+      "recipe_iced_latte_macchiato_brew_count": {
+        "name": "Iced Latte Macchiato Bezüge"
       }
     },
     "binary_sensor": {
@@ -193,6 +257,24 @@
       },
       "steam_wand": {
         "name": "Dampfdüse montiert"
+      },
+      "setting_sound": {
+        "name": "Tasten- & Hinweistöne aktiv"
+      },
+      "setting_energy_saving": {
+        "name": "Energiesparmodus aktiv"
+      },
+      "setting_cup_warmer": {
+        "name": "Tassenwärmer aktiv"
+      },
+      "setting_auto_off": {
+        "name": "Automatische Abschaltung aktiv"
+      },
+      "setting_remote_lock": {
+        "name": "Remote-Einschalten gesperrt"
+      },
+      "setting_filter": {
+        "name": "Wasserfilter aktiv"
       }
     },
     "select": {

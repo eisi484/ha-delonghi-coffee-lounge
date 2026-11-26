@@ -1,27 +1,37 @@
-"""Config flow for De'Longhi Coffee (Coffee Lounge / Daedalus).
-
-The account password is stored in the config entry (see `__init__.py`'s
-module docstring for why — short version: this Gigya site has no working
-password-free token-refresh call, confirmed against a real account with
-`tools/gigya_diagnose.py`). Home Assistant's reauth flow is still wired up
-for when the stored password is actually rejected (changed elsewhere,
-account issue, ...), not for routine token rotation.
-"""
+"""Config flow and Options flow for De'Longhi Coffee (Coffee Lounge / Daedalus)."""
 
 from __future__ import annotations
 
-import logging
+from collections import Counter
+import secrets
 from typing import Any
 
 import voluptuous as vol
+
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 
 from .api import DeLonghiAPI, DeLonghiApiError, DeLonghiAuthError, extract_owned_devices
-from .const import CONF_POOL, DOMAIN
+from .const import (
+    CONF_ENABLE_STATISTICS,
+    CONF_JWT,
+    CONF_MACHINE_NAME,
+    CONF_MODEL,
+    CONF_POOL,
+    CONF_SERIAL_NUMBER,
+    CONF_SESSION_SECRET,
+    CONF_SESSION_TOKEN,
+    CONF_WATER_PULSES_PER_LITER,
+    DEFAULT_ENABLE_STATISTICS,
+    DEFAULT_WATER_PULSES_PER_LITER,
+    DOMAIN,
+)
+from .redact import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
@@ -33,23 +43,61 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
 STEP_REAUTH_DATA_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): str})
 
 
+class DeLonghiOptionsFlow(config_entries.OptionsFlow):
+    """Options for statistics polling and water volume calibration."""
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        self._entry = entry
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        if user_input is not None:
+            return self.async_create_entry(
+                title="",
+                data={
+                    CONF_ENABLE_STATISTICS: bool(user_input[CONF_ENABLE_STATISTICS]),
+                    CONF_WATER_PULSES_PER_LITER: int(user_input[CONF_WATER_PULSES_PER_LITER]),
+                },
+            )
+
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_ENABLE_STATISTICS,
+                    default=bool(self._entry.options.get(CONF_ENABLE_STATISTICS, DEFAULT_ENABLE_STATISTICS)),
+                ): bool,
+                vol.Optional(
+                    CONF_WATER_PULSES_PER_LITER,
+                    default=int(
+                        self._entry.options.get(CONF_WATER_PULSES_PER_LITER, DEFAULT_WATER_PULSES_PER_LITER)
+                    ),
+                ): vol.All(vol.Coerce(int), vol.Range(min=500, max=10000)),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
+
+
 class DeLonghiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for De'Longhi Coffee (Coffee Lounge)."""
 
     VERSION = 1
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> DeLonghiOptionsFlow:
+        return DeLonghiOptionsFlow(config_entry)
+
     def __init__(self) -> None:
         super().__init__()
-        # Override-able at test time to inject a mock API client without
-        # touching the network.
         self._api_factory = DeLonghiAPI
-        self._reauth_entry: config_entries.ConfigEntry | None = None
+        self._reauth_entry: ConfigEntry | None = None
+        self._pending_auth: dict[str, Any] = {}
+        self._devices: dict[str, dict[str, Any]] = {}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            email = user_input[CONF_EMAIL]
+            email = user_input[CONF_EMAIL].strip()
             password = user_input[CONF_PASSWORD]
             try:
                 api = await self.hass.async_add_executor_job(
@@ -60,27 +108,25 @@ class DeLonghiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "auth_failed"
             except DeLonghiApiError:
                 errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected error during config flow")
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Unexpected error during De'Longhi config flow")
                 errors["base"] = "unknown"
             else:
                 owned = extract_owned_devices(devices)
                 if not owned:
                     errors["base"] = "no_devices"
                 else:
-                    await self.async_set_unique_id(email)
-                    self._abort_if_unique_id_configured()
-                    # CONF_POOL is cached so later logins (every MQTT
-                    # reconnect) skip probing all three pools — see
-                    # api.DeLonghiAPI._login_probing_pools.
-                    return self.async_create_entry(
-                        title="De'Longhi Coffee Lounge",
-                        data={
-                            CONF_EMAIL: email,
-                            CONF_PASSWORD: password,
-                            CONF_POOL: api.pool,
-                        },
-                    )
+                    self._pending_auth = {
+                        CONF_EMAIL: email,
+                        CONF_POOL: api.pool,
+                        CONF_SESSION_TOKEN: api.session_token,
+                        CONF_SESSION_SECRET: api.session_secret,
+                        CONF_JWT: api.jwt,
+                    }
+                    if len(owned) == 1:
+                        return await self._create_entry_for_device(owned[0])
+                    self._devices = {secrets.token_urlsafe(8): dev for dev in owned}
+                    return await self.async_step_device()
 
         return self.async_show_form(
             step_id="user",
@@ -88,40 +134,90 @@ class DeLonghiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_device(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Select a machine when the account owns more than one."""
+        if user_input is not None:
+            selected = self._devices.get(user_input.get("device", ""))
+            if selected is not None:
+                return await self._create_entry_for_device(selected)
+
+        titles = {
+            key: str(dev.get("machineModel") or "De'Longhi Coffee Lounge")
+            for key, dev in self._devices.items()
+        }
+        counts = Counter(titles.values())
+        choices = {
+            key: (
+                f"{title} (…{str(self._devices[key].get('serialNumber', ''))[-4:]})"
+                if counts[title] > 1 and self._devices[key].get("serialNumber")
+                else title
+            )
+            for key, title in titles.items()
+        }
+        return self.async_show_form(
+            step_id="device",
+            data_schema=vol.Schema({vol.Required("device"): vol.In(choices)}),
+        )
+
+    async def _create_entry_for_device(self, device: dict[str, Any]) -> FlowResult:
+        email = self._pending_auth[CONF_EMAIL]
+        machine_name = device["machineName"]
+        serial = str(device.get("serialNumber") or machine_name)
+        model = device.get("machineModel")
+
+        await self.async_set_unique_id(f"{email.casefold()}:{serial.casefold()}")
+        self._abort_if_unique_id_configured()
+
+        # Backward compatibility: single-machine entries previously used bare email as unique_id.
+        for existing in self.hass.config_entries.async_entries(DOMAIN):
+            if existing.data.get(CONF_EMAIL, "").casefold() == email.casefold() and existing.data.get(
+                CONF_MACHINE_NAME, machine_name
+            ) == machine_name:
+                return self.async_abort(reason="already_configured")
+
+        title = f"De'Longhi {model}" if model else "De'Longhi Coffee Lounge"
+        data = {
+            **self._pending_auth,
+            CONF_MACHINE_NAME: machine_name,
+            CONF_SERIAL_NUMBER: serial,
+        }
+        if model:
+            data[CONF_MODEL] = model
+        return self.async_create_entry(title=title, data=data)
+
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
-        """Triggered by HA (via ConfigEntryAuthFailed) when the stored
-        password is rejected by Gigya, or on a leftover 0.4.x entry that
-        has no password stored at all (see __init__._migrate_legacy_password_entry)."""
         self._reauth_entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Ask only for the password; email and everything else stays as configured."""
         errors: dict[str, str] = {}
         entry = self._reauth_entry
 
         if user_input is not None and entry is not None:
             email = entry.data[CONF_EMAIL]
             password = user_input[CONF_PASSWORD]
+            preferred_pool = entry.data.get(CONF_POOL, "EU")
             try:
                 api = await self.hass.async_add_executor_job(
-                    self._api_factory.from_password, email, password
+                    self._api_factory.from_password, email, password, preferred_pool
                 )
             except DeLonghiAuthError:
                 errors["base"] = "auth_failed"
             except DeLonghiApiError:
                 errors["base"] = "cannot_connect"
-            except Exception:
+            except Exception:  # noqa: BLE001
                 _LOGGER.exception("Unexpected error during De'Longhi reauth")
                 errors["base"] = "unknown"
             else:
-                # A password change can also move the account to a
-                # different pool server-side, so always take whatever pool
-                # *this* login resolved to, not the entry's old one.
-                self.hass.config_entries.async_update_entry(
-                    entry,
-                    data={**entry.data, CONF_PASSWORD: password, CONF_POOL: api.pool},
-                )
+                new_data = {
+                    **entry.data,
+                    CONF_POOL: api.pool,
+                    CONF_SESSION_TOKEN: api.session_token,
+                    CONF_SESSION_SECRET: api.session_secret,
+                    CONF_JWT: api.jwt,
+                }
+                new_data.pop(CONF_PASSWORD, None)
+                self.hass.config_entries.async_update_entry(entry, data=new_data)
                 await self.hass.config_entries.async_reload(entry.entry_id)
                 return self.async_abort(reason="reauth_successful")
 

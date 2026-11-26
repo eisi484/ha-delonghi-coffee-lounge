@@ -1,10 +1,4 @@
-"""Diagnostics support for the De'Longhi Coffee (Coffee Lounge) integration.
-
-Provides a HA-native "Download diagnostics" payload that triages auth /
-MQTT-connectivity bugs without asking users to scrape logs by hand. All
-fields that could leak the user's account, session, or machine identity are
-redacted via `homeassistant.components.diagnostics.async_redact_data`.
-"""
+"""Diagnostics support for the De'Longhi Coffee (Coffee Lounge) integration."""
 
 from __future__ import annotations
 
@@ -16,15 +10,13 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 
-# Anything with one of these keys is replaced with "**REDACTED**" in the
-# payload, recursively, wherever it appears (entry.data, device_info, the
-# MQTT shadow snapshot, ...). Conservative on purpose: even the email and
-# serial number are redacted, since the support zip can end up attached to
-# a public GitHub issue.
 REDACT_KEYS: set[str] = {
     "email",
-    "password",  # stored in every entry now — see api.DeLonghiAPI's docstring for why
+    "password",
     "session_token",
+    "sessionToken",
+    "session_secret",
+    "sessionSecret",
     "id_token",
     "jwt",
     "AuthToken",
@@ -32,10 +24,11 @@ REDACT_KEYS: set[str] = {
     "uid",
     "uidSignature",
     "signatureTimestamp",
-    # Machine / account identity (from the AWS /devices response and MQTT
-    # shadow payloads):
+    "BlePassCode",
     "machineName",
+    "machine_name",
     "serialNumber",
+    "serial_number",
     "SN",
     "SKU",
     "sku",
@@ -56,13 +49,14 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     if mqtt_client is not None:
         mqtt_state.update(
             {
+                "connected": bool(getattr(mqtt_client, "connected", False)),
+                "statistics_supported": getattr(mqtt_client, "statistics_supported", None),
                 "shadow_data_present": {
                     "status": "status" in mqtt_client.data,
                     "capabilities": "capabilities" in mqtt_client.data,
+                    "settings": "settings" in mqtt_client.data,
+                    "statistics": "statistics" in mqtt_client.data,
                 },
-                # Full shadow payloads can be large and contain the
-                # machine's MAC/serial in nested fields — redact recursively
-                # rather than hand-picking which nested keys are safe.
                 "shadow_data": async_redact_data(mqtt_client.data, REDACT_KEYS),
             }
         )
@@ -81,7 +75,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
 async def async_get_device_diagnostics(
     hass: HomeAssistant,
     entry: ConfigEntry,
-    device,  # noqa: ANN001 — DeviceEntry, type avoided to skip an import cycle
+    device: Any,
 ) -> dict[str, Any]:
-    """Device-scoped diagnostics — same payload as entry-scoped (single device per entry today)."""
+    """Device-scoped diagnostics — same payload as entry-scoped."""
     return await async_get_config_entry_diagnostics(hass, entry)

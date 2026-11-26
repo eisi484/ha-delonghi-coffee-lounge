@@ -3,15 +3,22 @@
     "step": {
       "user": {
         "title": "De'Longhi Coffee Lounge Login",
-        "description": "Enter the account credentials you use in the De'Longhi Coffee Lounge app.",
+        "description": "Enter the account credentials you use in the De'Longhi Coffee Lounge app. Your password is only used to sign in and is not stored.",
         "data": {
           "email": "Email",
           "password": "Password"
         }
       },
+      "device": {
+        "title": "Select coffee machine",
+        "description": "Multiple machines were found on your account. Choose which one to add.",
+        "data": {
+          "device": "Machine"
+        }
+      },
       "reauth_confirm": {
         "title": "Re-enter your De'Longhi Coffee Lounge password",
-        "description": "Your stored login for {email} was rejected by De'Longhi's servers (e.g. you changed your password or logged out elsewhere). Enter your password once to reconnect.",
+        "description": "Your De'Longhi session for {email} expired or was rejected by De'Longhi's servers. Enter your password once to obtain a fresh session.",
         "data": {
           "password": "Password"
         }
@@ -24,8 +31,20 @@
       "unknown": "Unexpected error"
     },
     "abort": {
-      "already_configured": "This account is already configured",
+      "already_configured": "This machine is already configured",
       "reauth_successful": "Re-authentication was successful"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "De'Longhi Coffee Lounge Options",
+        "description": "Configure optional brewing statistics and water flowmeter calibration.",
+        "data": {
+          "enable_statistics": "Enable brewing statistics (BrewingStatisticsTotals shadow)",
+          "water_pulses_per_liter": "Flowmeter pulses per liter (water volume calculation)"
+        }
+      }
     }
   },
   "entity": {
@@ -77,6 +96,51 @@
       },
       "active_profile_sensor": {
         "name": "Active user profile"
+      },
+      "brew_count": {
+        "name": "Brew count"
+      },
+      "stopped_brew_count": {
+        "name": "Stopped brew count"
+      },
+      "brewing_error_count": {
+        "name": "Brewing error count"
+      },
+      "hot_brew_count": {
+        "name": "Hot brew count"
+      },
+      "cold_brew_count": {
+        "name": "Cold brew count"
+      },
+      "brewing_hours": {
+        "name": "Reported brewing time buckets"
+      },
+      "recipe_brew_count": {
+        "name": "Recipe {recipe_id} brew count"
+      },
+      "recipe_filter_coffee_brew_count": {
+        "name": "Filter coffee brew count"
+      },
+      "recipe_cappuccino_brew_count": {
+        "name": "Cappuccino brew count"
+      },
+      "recipe_latte_macchiato_brew_count": {
+        "name": "Latte Macchiato brew count"
+      },
+      "recipe_cafe_con_leche_brew_count": {
+        "name": "Café con leche brew count"
+      },
+      "recipe_mild_filter_brew_count": {
+        "name": "Mild filter coffee brew count"
+      },
+      "recipe_caffe_crema_brew_count": {
+        "name": "Caffè crema brew count"
+      },
+      "recipe_black_eye_brew_count": {
+        "name": "Black Eye brew count"
+      },
+      "recipe_iced_latte_macchiato_brew_count": {
+        "name": "Iced Latte Macchiato brew count"
       }
     },
     "binary_sensor": {
@@ -193,6 +257,24 @@
       },
       "steam_wand": {
         "name": "Steam wand attached"
+      },
+      "setting_sound": {
+        "name": "Sound enabled"
+      },
+      "setting_energy_saving": {
+        "name": "Energy saving mode"
+      },
+      "setting_cup_warmer": {
+        "name": "Cup warmer"
+      },
+      "setting_auto_off": {
+        "name": "Auto shut-off enabled"
+      },
+      "setting_remote_lock": {
+        "name": "Remote power-on disabled"
+      },
+      "setting_filter": {
+        "name": "Water filter installed"
       }
     },
     "select": {
@@ -239,7 +321,6 @@
       }
     }
   },
-
   "services": {
     "ble_pair": {
       "name": "BLE pair",

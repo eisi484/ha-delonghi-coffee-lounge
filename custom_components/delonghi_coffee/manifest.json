@@ -1,7 +1,7 @@
 {
   "domain": "delonghi_coffee",
   "name": "De'Longhi Coffee Lounge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "codeowners": ["@eisi484"],
   "config_flow": true,
   "documentation": "https://github.com/eisi484/ha-delonghi-coffee-lounge",
