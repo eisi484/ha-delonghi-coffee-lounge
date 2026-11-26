@@ -25,6 +25,9 @@ class TestManifestAndTranslations(unittest.TestCase):
     def test_manifest_and_hacs_json(self) -> None:
         manifest = json.loads((COMP / "manifest.json").read_text(encoding="utf-8"))
         hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
+        keys = list(manifest.keys())
+        self.assertEqual(keys[:2], ["domain", "name"])
+        self.assertEqual(keys[2:], sorted(keys[2:]))
         self.assertEqual(manifest["domain"], "delonghi_coffee")
         self.assertTrue(manifest["config_flow"])
         self.assertEqual(hacs["name"], "De'Longhi Coffee Lounge")

@@ -386,6 +386,11 @@ class DeLonghiClusterBrewCountSensor(_DeLonghiStatsSensor):
         self._attr_icon = "mdi:coffee" if key == "hot_brew_count" else "mdi:snowflake"
         self._attr_unique_id = f"{self._machine_name}_{key}"
 
+    @property
+    def native_value(self) -> int | None:
+        stats = self._stats()
+        return stats.clusters.get(self._key) if stats else None
+
 
 class DeLonghiBrewingHoursSensor(_DeLonghiStatsSensor):
     """Time-of-day brew count buckets exposed as diagnostic attributes."""

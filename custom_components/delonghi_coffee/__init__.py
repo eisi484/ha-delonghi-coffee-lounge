@@ -277,11 +277,14 @@ class DeLonghiMqttClient:
             if self.enable_statistics and self.statistics_supported is not False:
                 self.hass.loop.call_soon_threadsafe(self._schedule_statistics_fetch_on_loop)
 
+    async def _async_fetch_statistics(self) -> None:
+        await self.hass.async_add_executor_job(self.request_statistics_refresh)
+
     @callback
     def _schedule_statistics_fetch_on_loop(self) -> None:
         if not self._stopped and self.enable_statistics and self.statistics_supported is not False:
             self.hass.async_create_background_task(
-                self.hass.async_add_executor_job(self.request_statistics_refresh),
+                self._async_fetch_statistics(),
                 f"{DOMAIN} statistics fetch ({mask_serial(self.machine_name)})",
             )
 
