@@ -127,9 +127,10 @@ class DeLonghiMqttClient:
             self._notify_auth_failed()
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
-                "De'Longhi initial MQTT connection failed for %s (%s); scheduling retry",
+                "De'Longhi initial MQTT connection failed for %s (%s: %s); scheduling retry",
                 mask_serial(self.machine_name),
                 type(err).__name__,
+                err,
             )
             self._schedule_reconnect_on_loop()
 
@@ -270,10 +271,16 @@ class DeLonghiMqttClient:
             self._client = client
             self._subscribe_and_request(mqtt5)
             _LOGGER.info("De'Longhi MQTT connected for %s", mask_serial(self.machine_name))
+            if self.enable_statistics and self.statistics_supported is not False:
+                self.hass.loop.call_soon_threadsafe(
+                    self.hass.async_create_background_task,
+                    self.hass.async_add_executor_job(self.request_statistics_refresh),
+                    f"{DOMAIN} statistics fetch ({mask_serial(self.machine_name)})",
+                )
 
     def _subscribe_and_request(self, mqtt5: Any) -> None:
         base = f"$aws/things/{self.machine_name}/shadow/name"
-        shadows = [SHADOW_MACHINE_STATUS, SHADOW_MACHINE_CAPABILITIES, SHADOW_MACHINE_SETTINGS]
+        shadows = (SHADOW_MACHINE_STATUS, SHADOW_MACHINE_CAPABILITIES, SHADOW_MACHINE_SETTINGS)
         topics = [
             f"{base}/{SHADOW_MACHINE_STATUS}/update/accepted",
             f"{base}/{SHADOW_MACHINE_STATUS}/get/accepted",
@@ -282,15 +289,6 @@ class DeLonghiMqttClient:
             f"{base}/{SHADOW_MACHINE_SETTINGS}/get/accepted",
             f"{base}/{SHADOW_MACHINE_SETTINGS}/update/accepted",
         ]
-        if self.enable_statistics:
-            shadows.append(SHADOW_BREWING_STATISTICS)
-            topics.extend(
-                [
-                    f"{base}/{SHADOW_BREWING_STATISTICS}/get/accepted",
-                    f"{base}/{SHADOW_BREWING_STATISTICS}/get/rejected",
-                    f"{base}/{SHADOW_BREWING_STATISTICS}/update/accepted",
-                ]
-            )
 
         sub_future = self._client.subscribe(
             mqtt5.SubscribePacket(
@@ -306,34 +304,108 @@ class DeLonghiMqttClient:
             self._client.publish(
                 mqtt5.PublishPacket(
                     topic=f"{base}/{shadow}/get",
-                    payload=b"{}",
+                    payload=b"",
                     qos=mqtt5.QoS.AT_LEAST_ONCE,
                 )
             )
 
     def request_statistics_refresh(self) -> None:
-        """Ask AWS IoT for a fresh BrewingStatisticsTotals shadow (executor-safe)."""
-        if (
-            self._stopped
-            or not self.enable_statistics
-            or self.statistics_supported is False
-            or self._client is None
-            or not self.connected
-        ):
-            return
-        from awscrt import mqtt5
+        """Read BrewingStatisticsTotals in an isolated one-shot MQTT5 session.
 
-        topic = f"$aws/things/{self.machine_name}/shadow/name/{SHADOW_BREWING_STATISTICS}/get"
+        Kept separate from the main push connection so shadow authorization or
+        unsupported-shadow rejections can never interfere with MachineStatus,
+        MachineCapabilities, or MachineSettings.
+        """
+        if self._stopped or not self.enable_statistics or self.statistics_supported is False:
+            return
+        from concurrent.futures import Future
+        from awscrt import io, mqtt5
+
         try:
-            self._client.publish(
+            token = self.api.get_fresh_token()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("De'Longhi statistics skipped: token unavailable", exc_info=True)
+            return
+
+        _, _, client_bootstrap, tls_ctx = self._ensure_crt_resources(io)
+        connected_future: Future[bool] = Future()
+        done_event = threading.Event()
+        accepted_topic = f"$aws/things/{self.machine_name}/shadow/name/{SHADOW_BREWING_STATISTICS}/get/accepted"
+        rejected_topic = f"$aws/things/{self.machine_name}/shadow/name/{SHADOW_BREWING_STATISTICS}/get/rejected"
+        get_topic = f"$aws/things/{self.machine_name}/shadow/name/{SHADOW_BREWING_STATISTICS}/get"
+
+        def ws_handshake_transform(transform_args: Any) -> None:
+            request = transform_args.http_request
+            request.path = f"{request.path}?x-amz-customauthorizer-name={MQTT_AUTHORIZER}"
+            transform_args.set_done()
+
+        def on_success(_data: Any) -> None:
+            if not connected_future.done():
+                connected_future.set_result(True)
+
+        def on_failure(data: Any) -> None:
+            if not connected_future.done():
+                connected_future.set_exception(getattr(data, "exception", RuntimeError("stats connect failed")))
+
+        def on_publish(publish_packet_data: Any) -> None:
+            try:
+                self._handle_publish(publish_packet_data)
+            finally:
+                topic = publish_packet_data.publish_packet.topic
+                if topic in (accepted_topic, rejected_topic):
+                    done_event.set()
+
+        client = mqtt5.Client(
+            mqtt5.ClientOptions(
+                host_name=MQTT_ENDPOINT,
+                port=443,
+                bootstrap=client_bootstrap,
+                tls_ctx=tls_ctx,
+                connect_options=mqtt5.ConnectPacket(
+                    client_id=f"{MQTT_CLIENT_ID_PREFIX}{uuid.uuid4()}",
+                    username=MQTT_AUTHORIZER,
+                    password=token.encode("utf-8"),
+                    keep_alive_interval_sec=30,
+                ),
+                websocket_handshake_transform=ws_handshake_transform,
+                on_lifecycle_event_connection_success_fn=on_success,
+                on_lifecycle_event_connection_failure_fn=on_failure,
+                on_publish_callback_fn=on_publish,
+            )
+        )
+        try:
+            client.start()
+            connected_future.result(timeout=10)
+            suback = client.subscribe(
+                mqtt5.SubscribePacket(
+                    subscriptions=[
+                        mqtt5.Subscription(topic_filter=accepted_topic, qos=mqtt5.QoS.AT_LEAST_ONCE),
+                        mqtt5.Subscription(topic_filter=rejected_topic, qos=mqtt5.QoS.AT_LEAST_ONCE),
+                    ]
+                )
+            ).result(timeout=5)
+            reason_codes = getattr(suback, "reason_codes", None)
+            if reason_codes is not None:
+                code_vals = [getattr(rc, "value", rc) for rc in reason_codes]
+                _LOGGER.debug("De'Longhi statistics SUBACK codes: %s", code_vals)
+                if code_vals and all(isinstance(c, int) and c >= 0x80 for c in code_vals):
+                    self.statistics_supported = False
+                    return
+            client.publish(
                 mqtt5.PublishPacket(
-                    topic=topic,
+                    topic=get_topic,
                     payload=b"{}",
                     qos=mqtt5.QoS.AT_LEAST_ONCE,
                 )
-            ).result(timeout=5)
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("De'Longhi statistics refresh publish failed", exc_info=True)
+            )
+            done_event.wait(timeout=6)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("De'Longhi statistics shadow unavailable (%s: %s)", type(err).__name__, err)
+        finally:
+            try:
+                client.stop()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _handle_publish(self, publish_packet_data: Any) -> None:
         topic = publish_packet_data.publish_packet.topic
@@ -565,9 +637,6 @@ def _select_device(owned: list[dict[str, Any]], entry: ConfigEntry) -> dict[str,
     return owned[0]
 
 
-async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
-
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up De'Longhi Coffee (Coffee Lounge) from a config entry."""
@@ -660,6 +729,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 timedelta(seconds=STATISTICS_REFRESH_SECONDS),
             )
         )
+
+    initial_options = dict(entry.options)
+
+    async def _async_options_updated(hass_obj: HomeAssistant, updated_entry: ConfigEntry) -> None:
+        if dict(updated_entry.options) != initial_options:
+            await hass_obj.config_entries.async_reload(updated_entry.entry_id)
 
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
