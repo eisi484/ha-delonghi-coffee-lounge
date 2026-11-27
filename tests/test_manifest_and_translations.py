@@ -59,7 +59,7 @@ class TestManifestAndTranslations(unittest.TestCase):
             self.assertIn(key, entity_strings["sensor"], f"Missing sensor translation key: {key}")
 
         # Check static _attr_translation_key declarations across platforms.
-        for platform in ("sensor", "binary_sensor", "select", "switch"):
+        for platform in ("sensor", "binary_sensor", "switch"):
             tree = ast.parse((COMP / f"{platform}.py").read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Assign):

@@ -277,50 +277,9 @@
         "name": "Wasserfilter aktiv"
       }
     },
-    "select": {
-      "coffee_temperature": {
-        "name": "Kaffeetemperatur"
-      },
-      "auto_off_time": {
-        "name": "Automatische Abschaltzeit"
-      },
-      "water_hardness": {
-        "name": "Wasserhärte"
-      },
-      "grind_setting": {
-        "name": "Mahlgrad"
-      },
-      "active_profile": {
-        "name": "Aktives Benutzerprofil"
-      }
-    },
     "switch": {
       "power": {
         "name": "Ein / Aus"
-      },
-      "sound_enable": {
-        "name": "Tasten- & Hinweistöne"
-      },
-      "energy_saving_mode": {
-        "name": "Energiesparmodus"
-      },
-      "cup_warmer": {
-        "name": "Tassenwärmer"
-      },
-      "auto_shutoff": {
-        "name": "Automatische Abschaltung"
-      },
-      "disable_power_on": {
-        "name": "Remote-Einschalten gesperrt"
-      },
-      "filter_installed": {
-        "name": "Wasserfilter aktiv"
-      },
-      "clock_24h": {
-        "name": "24-Stunden-Uhrzeit"
-      },
-      "external_led": {
-        "name": "Tassenbeleuchtung / LED"
       }
     }
   },

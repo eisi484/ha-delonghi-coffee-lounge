@@ -1,0 +1,98 @@
+# De'Longhi Daedalus / My Coffee Lounge Protocol Notes
+
+Technical findings verified directly against a live **De'Longhi Eletta Ultra (`ECAM47080`)** running:
+
+- `FWWiFiVersion`: `1.1.25`
+- `DLAWSAgentVersion`: `1.0.9`
+- Cloud / app ecosystem: Gigya (`EU` pool) + AWS IoT Core (`dlg-prod-token-authorizer`)
+
+Cross-checked with public community protocol research from `sk7n4k3d/delonghi-ha` (`delonghi_daedalus` + `docs/daedalus-beverage-research.md`) and `FA9US/mycoffeeHASS`.
+
+---
+
+## 1. Hardware & Local Network Surface (`lan2lan`)
+
+- The Wi-Fi module runs an **ESP32** with Espressif **ESP-IDF** (`esp_http_server`), speaking to the coffee machine mainboard over an internal link.
+- A port scan (`22, 23, 53, 80, 443, 1883, 3232, 5000, 5353, 8000, 8080, 8443, 8883, 9000`) shows **only TCP port `443`** open on the appliance's LAN IP.
+- HTTPS requests to other paths (`/`, `/ws`, `/status`, `/info`, `/health`, `/version`) return ESP-IDF's default 404:
+  `HTTP/1.1 404 Not Found` — `Nothing matches the given URI`.
+- TLS on port `443` negotiates TLS 1.2 with a self-signed certificate (`CN=AWS IoT Certificate`).
+- `GET /ws/lan2lan` upgrades cleanly to `HTTP/1.1 101 Switching Protocols`.
+
+---
+
+## 2. `/ws/lan2lan` Authentication & Framing Quirks
+
+- **Case-sensitive `auth` vs `AUTH`:**
+  - Sending `{"Message":"AUTH","SerialNo":"<serial>","AuthToken":"<jwt>"}` returns `{"Message":"AUTH","Response":"UNAUTHORIZED"}` on `DLAWSAgent 1.0.9`, and the socket rejects subsequent auth attempts.
+  - Opening a **fresh** WebSocket connection and sending lowercase `"auth"` succeeds immediately:
+    ```json
+    {"Message": "auth", "Response": "OK", "ConnectionId": 1}
+    ```
+    `ConnectionId` increments monotonically per ESP32 boot (`1`, `2`, `3`, ...).
+- **WebSocket-level `PING` (`0x9`) drops the socket:**
+  - Sending a WebSocket PING control frame causes the ESP32 server to close the TCP/TLS connection immediately (`EOFError` / hangup). Any client (`aiohttp`) connecting to `/ws/lan2lan` must disable automatic WebSocket heartbeats (`heartbeat=None`).
+- **No unsolicited status pushes:**
+  - Keeping an authenticated `/ws/lan2lan` socket open across `Standby -> Initialization -> Busy` emits **zero** broadcast frames. `/ws/lan2lan` is strictly a per-client command/response channel, not a telemetry stream.
+- **No read-only status/telemetry queries:**
+  - Probing 63 read-only/diagnostic message names (including all AWS IoT shadow names `MachineStatus`, `MachineCapabilities`, `MachineSettings`, `BrewingStatisticsTotals`, `BeanSystems`, `Schedules`, plus `PING`/`ping`, `Heartbeat`, `KeepAlive`, `GetStatus`/`status`, `GetShadow`, `Subscribe`, `Hello`, `Info`, `Version`, `Diag`, `Monitor`, `MonitorParameter*`, `GetBeverages`, `GetProfiles`, `GetAlarms`, `Telemetry`, `Echo`, and `AppId: "MCL"` variants) all returned:
+    ```json
+    {"Message": "<name>", "Response": "NOT IMPLEMENTED"}
+    ```
+
+---
+
+## 3. Power Control (`MachineUI`) — Live Verified
+
+Both explicit power states were verified end-to-end on the `ECAM47080`:
+
+| Action | Request JSON | Machine Reply | Observed Machine Transition (`MachineStatus`) |
+|---|---|---|---|
+| **Power OFF (Standby)** | `{"AppId":"MCL","Message":"MachineUI","TurnOnOff":1,"RequestId":"<str>","ConnectionId":<int>}` | `{"Message":"MachineUIResponse","Response":"OK","OperationId":1,"AppId":"MCL","RequestId":"<str>","TurnOnOff":1}` | `Idle` -> `Busy` (`CurrMode: 2`) -> `Standby` |
+| **Power ON (Warm-up)** | `{"AppId":"MCL","Message":"MachineUI","TurnOnOff":2,"RequestId":"<str>","ConnectionId":<int>}` | `{"Message":"MachineUIResponse","Response":"OK","OperationId":2,"AppId":"MCL","RequestId":"<str>","TurnOnOff":2}` | `Standby` -> `Initialization` -> `Busy` (`CurrMode: 1`) |
+
+### Important Safety Findings
+
+1. **Missing `TurnOnOff` crashes/reboots the ESP32:**
+   - Sending `{"ConnectionId":3,"RequestId":41,"Message":"MachineUI","AppId":"MCL"}` *without* `"TurnOnOff"` did not return `"NOT IMPLEMENTED"`. The WebSocket stopped answering subsequent frames, the LAN IP briefly became unreachable (`No route to host`), cloud presence re-registered `ONLINE`, and the next `auth` reset `ConnectionId` back to `1` — indicating an ESP32 crash/watchdog reboot.
+   - `lan.py` therefore validates `TurnOnOff in (1, 2)` and non-empty string `RequestId` before serializing any frame.
+2. **Never toggle & never retry uncertain outcomes:**
+   - Always send explicit `1` (Standby/Off) or `2` (On).
+   - Once a `MachineUI` frame is on the wire, if confirmation times out or the socket closes, do not auto-retry or fall back to cloud MQTT (matching `FA9US/mycoffeeHASS`), avoiding duplicate warm-up/rinse cycles.
+3. **Cloud MQTT Command Fallback:**
+   - Topic: `<machineName>/commands/request` (same `MachineUI` JSON without `ConnectionId`), QoS 1, `retain=False`, MQTT5 **`MessageExpiryInterval = 15` seconds** so stale wake commands expire instead of firing unexpectedly after reconnects.
+   - Replies arrive on `<machineName>/commands/response` (`Message == "MachineUIResponse"`, matching `RequestId`, `Response == "OK"`).
+
+---
+
+## 4. AWS IoT Core Policy & Why `MachineSettings` Shadow Writes Fail
+
+- Endpoint: `a2612mo23mfrw1-ats.iot.eu-central-1.amazonaws.com:443` (MQTT5 over WSS, custom authorizer `dlg-prod-token-authorizer`).
+- Live `SUBACK` permissions observed for an owner Gigya JWT:
+  - **Allowed (`0x00`):**
+    - `$aws/things/<thing>/shadow/name/MachineStatus/...` (`get/accepted`, `update/accepted`, `update/documents`, `update/delta`)
+    - `$aws/things/<thing>/shadow/name/MachineCapabilities/...`
+    - `$aws/things/<thing>/shadow/name/MachineSettings/...` (`get/accepted`, `get/rejected`, `update/accepted`, `update/rejected`, `update/documents`, `update/delta`)
+    - `$aws/things/<thing>/shadow/name/BrewingStatisticsTotals/get/{accepted,rejected}`
+    - `<thing>/commands/response`
+  - **Denied (`0x87`):**
+    - `<thing>/commands/request` (write-only for clients; cannot eavesdrop)
+    - Wildcards `$aws/things/<thing>/#`, `<thing>/commands/#`, `$aws/things/<thing>/shadow/name/MachineStatus/#`
+- **Why writable `MachineSettings` switches/selects snapped back (removed in `v1.2.0`):**
+  - Inspecting the live `MachineSettings` shadow (`version: 3103`) confirmed `"state"` contains **only `"reported"`** — no `"desired"` or `"delta"` section at all, even after HA UI toggles.
+  - Publishing an idempotent no-op `{"state":{"desired":{"Editable":{"CoffeeTemp":1}}}}` to `$aws/things/<thing>/shadow/name/MachineSettings/update` while subscribed (`0x00`) to `update/accepted`, `update/rejected`, and `update/documents` produced **no shadow update reply**.
+  - On Daedalus machines, `MachineSettings` is a **read-only reported shadow** for HA/clients, whereas writable settings in the earlier integration expected AWS IoT `state.desired` writes to work. All settings remain available read-only via `sensor` and `binary_sensor`.
+
+---
+
+## 5. Why "Local Cloud" Emulation Isn't Drop-In
+
+- The ESP32 connects to AWS IoT Core over TLS with Amazon Root CA verification (plus device mTLS credentials provisioned during BLE setup), so router/DNS spoofing alone cannot redirect cloud traffic to a self-signed local broker.
+- Hybrid operation — **local `/ws/lan2lan` for low-latency commands** + **AWS IoT MQTT5 for shadow telemetry & cloud command fallback** — works without opening the appliance.
+
+---
+
+## 6. Future Work (Unverified)
+
+- **`BeverageRequest` (remote brewing / stop flags):** App analysis in `delonghi-ha` documents `RecipeId`, `ProfileId`, `Custom`, `Save`, `StopStep`, `StopBrew` over `/ws/lan2lan` or `<thing>/commands/request`, which has not yet been tested live against `ECAM47080`.
+- **App settings writes:** Changing settings like cup warmer or temperature likely uses a dedicated command frame or REST call rather than `MachineSettings/update`; still uncaptured.

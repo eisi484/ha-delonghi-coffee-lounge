@@ -6,7 +6,7 @@ from typing import Final
 
 DOMAIN: Final = "delonghi_coffee"
 MANUFACTURER: Final = "De'Longhi"
-PLATFORMS: Final[list[str]] = ["sensor", "binary_sensor", "select", "switch"]
+PLATFORMS: Final[list[str]] = ["sensor", "binary_sensor", "switch"]
 
 # ---------------------------------------------------------------------------
 # Gigya (SAP CDC) identity provider. Public app-wide API keys extracted from
@@ -71,7 +71,6 @@ SHADOW_MACHINE_SETTINGS: Final = "MachineSettings"
 SHADOW_BREWING_STATISTICS: Final = "BrewingStatisticsTotals"
 SHADOW_BEAN_SYSTEMS: Final = "BeanSystems"
 SHADOW_SCHEDULES: Final = "Schedules"
-SHADOW_UPDATE_SUFFIX: Final = "update"
 
 # Active machine commands (MachineUI over local /ws/lan2lan + AWS IoT MQTT)
 COMMAND_APP_ID: Final = "MCL"

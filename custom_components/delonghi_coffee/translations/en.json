@@ -277,50 +277,9 @@
         "name": "Water filter installed"
       }
     },
-    "select": {
-      "coffee_temperature": {
-        "name": "Coffee temperature"
-      },
-      "auto_off_time": {
-        "name": "Auto turn-off time"
-      },
-      "water_hardness": {
-        "name": "Water hardness"
-      },
-      "grind_setting": {
-        "name": "Grind setting"
-      },
-      "active_profile": {
-        "name": "Active profile"
-      }
-    },
     "switch": {
       "power": {
         "name": "Power"
-      },
-      "sound_enable": {
-        "name": "Machine sound"
-      },
-      "energy_saving_mode": {
-        "name": "Energy saving mode"
-      },
-      "cup_warmer": {
-        "name": "Cup warmer"
-      },
-      "auto_shutoff": {
-        "name": "Auto shut-off"
-      },
-      "disable_power_on": {
-        "name": "Remote power-on disabled"
-      },
-      "filter_installed": {
-        "name": "Water filter installed"
-      },
-      "clock_24h": {
-        "name": "24-hour clock"
-      },
-      "external_led": {
-        "name": "External LED"
       }
     }
   },

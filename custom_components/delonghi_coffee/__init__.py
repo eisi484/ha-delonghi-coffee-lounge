@@ -60,7 +60,6 @@ from .const import (
     SHADOW_MACHINE_CAPABILITIES,
     SHADOW_MACHINE_SETTINGS,
     SHADOW_MACHINE_STATUS,
-    SHADOW_UPDATE_SUFFIX,
     SIGNAL_UPDATE,
     STATISTICS_REFRESH_SECONDS,
     TURN_OFF,
@@ -491,34 +490,6 @@ class DeLonghiMqttClient:
             return
 
         self._dispatch_update()
-
-    def publish_settings(self, editable_patch: dict[str, Any]) -> None:
-        """Write a partial update to MachineSettings.Editable via Shadow desired."""
-        from awscrt import mqtt5
-
-        if self._client is None or not self.connected:
-            _LOGGER.warning("De'Longhi: publish_settings called while MQTT disconnected")
-            return
-
-        topic = (
-            f"$aws/things/{self.machine_name}/shadow/name"
-            f"/{SHADOW_MACHINE_SETTINGS}/{SHADOW_UPDATE_SUFFIX}"
-        )
-        payload = json.dumps(
-            {"state": {"desired": {"Editable": editable_patch}}}
-        ).encode("utf-8")
-
-        try:
-            self._client.publish(
-                mqtt5.PublishPacket(
-                    topic=topic,
-                    payload=payload,
-                    qos=mqtt5.QoS.AT_LEAST_ONCE,
-                )
-            ).result(timeout=5)
-            _LOGGER.debug("De'Longhi settings published: %s", editable_patch)
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception("De'Longhi: failed to publish settings")
 
     def send_cloud_machine_ui(self, turn_on_off: int, request_id: str) -> dict[str, Any]:
         """Publish one MachineUI command via AWS IoT MQTT5 (15s expiry) and await reply."""

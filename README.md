@@ -9,22 +9,22 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Donate PayPal](https://img.shields.io/badge/Donate-PayPal-0079C1.svg?logo=paypal)](https://paypal.me/eisi484)
 
-Custom integration for Home Assistant providing full real-time telemetry, status sensors, interactive controls (temperature, grind size, profile, switches), and BLE pairing for De'Longhi coffee machines connected via the **De'Longhi Coffee Lounge** app (e.g. De'Longhi Eletta Ultra ECAM470 / ECAM472.85.MB series).
+Custom integration for Home Assistant providing real-time AWS IoT Core shadow telemetry, brewing statistics, BLE pairing, and **verified local LAN2LAN + Cloud MQTT power control** for De'Longhi coffee machines using the **My Coffee Lounge** (Daedalus) platform — tested live on a **De'Longhi Eletta Ultra (`ECAM47080`)**.
 
-> [!NOTE]  
-> This integration communicates directly with **AWS IoT Core** via long-lived MQTT push connections (no polling delay) and supports setting machine options using AWS IoT Shadow updates.
+> [!NOTE]
+> Telemetry is pushed via a persistent **AWS IoT Core MQTT5** connection (no polling delay). Power **ON / OFF** commands use **local `/ws/lan2lan` first** when the machine's LAN IP is reachable, and automatically fall back to **AWS IoT MQTT (`commands/request`)** with a 15-second message expiry. See [Protocol Notes](docs/PROTOCOL_NOTES.md) for hardware & protocol research details.
 
 ---
 
 ## ✨ Features
 
-- ⚡ **Real-Time Telemetry (Push):** Immediate state updates via persistent AWS IoT MQTT5 push connection.
-- 🔐 **Passwordless Session Rotation:** Uses Gigya `sessionToken` + `sessionSecret` (`accounts.getJWT`, 90-day JWT) after initial login — your password is never persisted in Home Assistant.
-- 🎛️ **5 Interactive Select Controls:** Temperature, auto turn-off delay, water hardness, grind setting (granulometry), active profile.
-- 🔘 **8 Interactive Switches:** Audio beeps, energy saving, cup warmer plate, auto shut-off, remote power-on lock, water filter installed, 24h clock, external LED.
-- 📊 **Telemetry & Brewing Statistics Sensors:** Live status, beverage progress, total coffees & recipe counters (`BrewingStatisticsTotals`), time-of-day buckets, water volume (with configurable flowmeter calibration), descale/filter counters, maintenance percentages.
-- 🚨 **44 Binary Sensors & Alarms:** Complete breakdown of machine alarms, peripherals, accessories, and settings status.
-- 🔵 **Bluetooth LE (BLE) Pairing Service:** Built-in `delonghi_coffee.ble_pair` service to pair unprovisioned/reset machines via Bluetooth.
+- 🔌 **Verified Power Control (`switch.power`):** Explicit Power ON (`TurnOnOff: 2`) and Standby/OFF (`TurnOnOff: 1`) over local **`wss://<lan_ip>:443/ws/lan2lan`** with automatic **AWS IoT MQTT** fallback (`<machineName>/commands/request`, `MessageExpiryInterval = 15s`, reply check on `commands/response`, no blind retries or toggles).
+- ⚡ **Real-Time Telemetry (Push):** Immediate shadow updates via persistent AWS IoT MQTT5 push connection (`awscrt`).
+- 🔐 **Passwordless Session Rotation:** Authenticates once via Gigya (`EU`, `EU_US`, `CH` pools) and stores only `sessionToken` + `sessionSecret` (`accounts.getJWT`, 90-day JWT rotation) — your password is never persisted in Home Assistant.
+- 📊 **Telemetry, Maintenance & Brewing Statistics Sensors:** Machine status, dispensing progress, lifetime water volume (with configurable flowmeter calibration), descale/filter/grounds levels & counts, plus optional `BrewingStatisticsTotals` (total brews, stopped, errors, hot/cold, time-of-day buckets, and per-recipe counters).
+- 🚨 **44 Binary Sensors & Alarms:** Machine alarms, peripherals, LatteCrema/accessory detection, read-only settings flags, and cloud connectivity.
+- 🔵 **Bluetooth LE (BLE) Pairing Service:** Built-in `delonghi_coffee.ble_pair` service to provision unconfigured or Wi-Fi-reset machines.
+- 🛡️ **Redacted Diagnostics:** Safe Home Assistant diagnostics download scrubbing JWTs, session secrets, emails, and serials.
 
 ---
 
@@ -32,154 +32,80 @@ Custom integration for Home Assistant providing full real-time telemetry, status
 
 1. Make sure [HACS](https://hacs.xyz/) is installed in your Home Assistant instance.
 2. Open **HACS** in Home Assistant.
-3. Click on the **3 dots** in the top right corner and choose **Custom repositories**.
+3. Click the **3 dots** in the top-right corner and choose **Custom repositories**.
 4. Add the repository URL:
    ```text
    https://github.com/eisi484/ha-delonghi-coffee-lounge
    ```
    Category: **Integration**
-5. Click **Add**, then search for **De'Longhi Coffee Lounge** in HACS and click **Download**.
+5. Click **Add**, search for **De'Longhi Coffee Lounge**, and click **Download**.
 6. Restart Home Assistant.
 
 ---
 
-## ⚙️ Setup & Configuration
+## ⚙️ Setup & Options
 
-1. In Home Assistant, navigate to **Settings → Devices & Services → Add Integration**.
+1. Navigate to **Settings → Devices & Services → Add Integration**.
 2. Search for **De'Longhi Coffee Lounge**.
-3. Enter your **De'Longhi Coffee Lounge** app credentials (email & password).
-4. The integration will automatically discover your machine(s) and start receiving real-time updates.
+3. Sign in with your **My Coffee Lounge** email & password (only used once to obtain a Gigya session token/secret; password is discarded immediately).
+4. Under **Configure** on the integration entry, you can optionally adjust:
+   - **Enable brewing statistics (`BrewingStatisticsTotals` shadow)**
+   - **Water flowmeter calibration (`pulses per liter`, default `2500`)**
+
+> [!TIP]
+> **Upgrading from v1.0.x / v1.1.0:** Writable settings controls (`select.*` and `UserConf` `switch.*` entities) were removed in `v1.2.0` after live testing proved `MachineSettings/update` (`state.desired`) is not accepted/applied by Daedalus machines (see [Protocol Notes](docs/PROTOCOL_NOTES.md#4-aws-iot-core-policy--why-machinesettings-shadow-writes-fail)). All setting values remain available read-only under **Sensors** and **Diagnostic Binary Sensors**. Old unavailable entities can be deleted from the HA Entity Registry after updating.
 
 ---
 
-## 📖 Complete Entity Reference
+## 📖 Entity Reference
 
-### 🎛️ Select Entities (Writable Controls)
-| Entity | Options | Description |
+### 🔌 Switch Entity (1 Entity)
+| Entity (`translation_key`) | Description |
+|---|---|
+| `power` (*Power* / *Ein / Aus*) | Explicit Power ON (`TurnOnOff=2`) and Standby (`TurnOnOff=1`). Prefers local `/ws/lan2lan`, falls back to AWS IoT `commands/request` if LAN is unreachable. Guards against switching during active `Busy`/`Initialization` states or when `DisableTurnON` is enabled. |
+
+---
+
+### 📊 Telemetry & Maintenance Sensors (16 Static + Optional Statistics)
+| Sensor (`translation_key`) | Unit / Values | Source |
 |---|---|---|
-| `select.coffee_temperature` | Low, Medium, High | Writable coffee temperature setting |
-| `select.auto_turn_off_time` | 15 min, 30 min, 1 hour, 3 hours | Writable auto shut-off delay |
-| `select.water_hardness` | Soft, Medium, Hard, Very Hard | Writable water hardness level |
-| `select.grind_setting` | 0.5 - 7.0 (0.5 steps) | Grind setting (Granulometry; read-only on `Manual` grinder models like ECAM47080) |
-| `select.active_profile` | Profile 1 - 4 | Active user profile on machine |
+| `status` | `Standby`, `Initialization`, `Busy`, `Idle`, … | `MachineStatus` |
+| `beverage_progress` | `%` | `MachineStatus` |
+| `water_volume_liters` | `L` (HA Water Dashboard compatible) | `MachineSettings.NotEditable.WaterTotQty` |
+| `grounds_count` | Count | `MachineSettings.NotEditable.CoffeeGroundsCnt` |
+| `water_lifetime` | Pulses | `MachineSettings.NotEditable.WaterTotQty` |
+| `water_total` | Pulses (since last descale) | `MachineSettings.NotEditable.WaterCalcQty` |
+| `descale_count` | Count | `MachineSettings.NotEditable.CalcTotCnt` |
+| `filter_change_count` | Count | `MachineSettings.NotEditable.FilterTotCnt` |
+| `descale_pct` | `%` | `MachineSettings.NotEditable.DecalPerc` |
+| `grounds_pct` | `%` | `MachineSettings.NotEditable.GroundCntPerc` |
+| `filter_pct` | `%` | `MachineSettings.NotEditable.FilterUsagePerc` |
+| `granulometry` | `0.5` – `7.0` | `MachineSettings.NotEditable.Granulometry` |
+| `coffee_temp` | `0` (`Low`), `1` (`Medium`), `2` (`High`) | `MachineSettings.Editable.CoffeeTemp` |
+| `active_profile_sensor` | `1` – `N` | `MachineSettings.Editable.SetProfile` |
+| `lan_ip` | IPv4 / IPv6 *(Diagnostic)* | `MachineStatus.LanIpAddress` |
+| `model` | Text *(Diagnostic)* | Cloud device metadata / `MachineCapabilities` |
+
+When **Enable brewing statistics** is active on supported machines (including `ECAM47080`), the integration also exposes:
+- Totals: `brew_count`, `stopped_brew_count`, `brewing_error_count`
+- Temperature clusters: `hot_brew_count`, `cold_brew_count`
+- Time-of-day distribution: `brewing_hours` *(Diagnostic, with 3h buckets in attributes)*
+- Per-recipe counters (disabled by default): named recipes for `ECAM47080` + generic `recipe_<id>` fallback for additional recipe IDs
 
 ---
 
-### 🔘 Switch Entities (Writable Controls)
-| Entity | Description |
-|---|---|
-| `switch.machine_sound` | Toggle machine audio beeps |
-| `switch.energy_saving_mode` | Toggle eco / energy saving mode |
-| `switch.cup_warmer` | Toggle cup warming plate |
-| `switch.auto_shutoff` | Toggle automatic shut-off feature |
-| `switch.remote_power_on_disabled` | Lock remote power-on functionality |
-| `switch.water_filter_installed` | Toggle filter installed status |
-| `switch.24_hour_clock` | Toggle 12/24 hour display |
-| `switch.external_led` | Toggle external LED light |
-
----
-
-### 📊 Telemetry & Statistic Sensors (16 Entities)
-| Sensor | Unit / Options | Description |
-|---|---|---|
-| `sensor.status` | Text | Current machine state (Standby, Initialization, BeverageDispensing, Busy, Cleaning...) |
-| `sensor.beverage_progress` | % | Active dispensing progress percentage |
-| `sensor.total_water_volume` | **L (Liters)** | **Calculated total water volume (lifetime), compatible with HA Water Dashboard** |
-| `sensor.grounds_container_cycles_total` | Count | Total grounds container cycle count (CoffeeGroundsCnt) |
-| `sensor.water_pump_flowmeter_pulses_total` | Pulses | Raw water pump flowmeter pulses (lifetime counter) |
-| `sensor.heater_pulses_since_descale` | Pulses | Internal heater pulses since last descale (used for descale algorithm) |
-| `sensor.descale_cycles` | Count | Completed descale cycles counter |
-| `sensor.filter_changes` | Count | Total water filter replacements counter |
-| `sensor.descale_level` | % | Calc counter fill level percentage before descale |
-| `sensor.grounds_container_level` | % | Capacity level of grounds container |
-| `sensor.water_filter_level` | % | Remaining filter capacity percentage |
-| `sensor.grind_setting` | 0.5 - 7.0 | Current grind setting |
-| `sensor.coffee_temperature_setting` | 0 - 2 | Current coffee temperature level |
-| `sensor.active_user_profile` | 1 - 4 | Active user profile number |
-| `sensor.lan_ip` | IP Address | Machine IP on local Wi-Fi (Diagnostic) |
-| `sensor.model` | Text | Machine model identifier (Diagnostic) |
-
-On compatible machines (such as `ECAM47080` reporting `MachineStatisticTypes: ["Beverage", "Machine"]`), enabling **Brewing statistics** in **Configure** also exposes lifetime totals (`brew_count`, `stopped_brew_count`, `brewing_error_count`), `hot_brew_count` / `cold_brew_count`, disabled-by-default per-recipe counters, and `brewing_hours` time-of-day buckets.
-
----
-
-### 🚨 Alarm & Problem Binary Sensors (21 Entities)
-| Binary Sensor | Description |
-|---|---|
-| `binary_sensor.descale_needed` | Descale cycle required alarm |
-| `binary_sensor.water_tank_low` | Water tank empty / low alarm |
-| `binary_sensor.coffee_beans_empty` | Coffee bean hopper empty alarm |
-| `binary_sensor.empty_grounds_container` | Grounds container full / missing alarm |
-| `binary_sensor.replace_water_filter` | Water filter replacement required |
-| `binary_sensor.grind_too_fine` | Grinding too fine alarm |
-| `binary_sensor.grinder_fault` | Grinder motor fault alarm |
-| `binary_sensor.clean_brew_unit` | Brew unit cleaning required |
-| `binary_sensor.cleaning_required` | General cleaning required alarm |
-| `binary_sensor.drain_fault` | Water drain fault alarm |
-| `binary_sensor.infuser_fault` | Infuser mechanism fault alarm |
-| `binary_sensor.motor_position_fault` | Motor position sensor fault |
-| `binary_sensor.heater_temperature_fault` | Heater NTC sensor fault |
-| `binary_sensor.air_bubble_detected` | Air bubble in hydraulic circuit |
-| `binary_sensor.coffee_inlet_fault` | Coffee funnel / inlet fault |
-| `binary_sensor.fan_fault` | Internal cooling fan fault |
-| `binary_sensor.fridge_fault` | Milk fridge fault alarm |
-| `binary_sensor.general_alarm` | General machine hardware alarm |
-| `binary_sensor.display_memory_fault` | UI / display memory fault |
-| `binary_sensor.wi_fi_down` | Machine Wi-Fi connection down |
-| `binary_sensor.water_tank_missing` | Water tank not present alarm |
-
----
-
-### 🔌 Peripherals Binary Sensors (10 Entities)
-| Binary Sensor | Description |
-|---|---|
-| `binary_sensor.water_spout_attached` | Water spout attached to machine |
-| `binary_sensor.milk_container_attached` | Milk container (LatteCrema) attached |
-| `binary_sensor.lattecrema_hot_detected` | LatteCrema Hot variant container detected |
-| `binary_sensor.water_tank_inserted` | Water tank physically inserted |
-| `binary_sensor.water_tank_low` | Water tank level sensor |
-| `binary_sensor.drip_tray_inserted` | Drip tray inserted |
-| `binary_sensor.front_switch_active` | Front power / door switch active |
-| `binary_sensor.grinder_switch` | Grinder position microswitch |
-| `binary_sensor.brew_unit_down_position` | Brew unit motor at bottom position |
-| `binary_sensor.brew_unit_up_position` | Brew unit motor at top position |
-
----
-
-### 🥛 Accessories Binary Sensors (6 Entities)
-| Binary Sensor | Description |
-|---|---|
-| `binary_sensor.water_accessory_attached` | Hot water accessory attached |
-| `binary_sensor.hot_milk_frother_attached` | Hot milk frother attached |
-| `binary_sensor.hot_cleaning_accessory_attached` | Hot cleaning spout attached |
-| `binary_sensor.cold_milk_frother_attached` | Cold milk frother attached |
-| `binary_sensor.milk_container_in_cleaning_position` | Milk container knob set to CLEAN |
-| `binary_sensor.steam_wand_attached` | Steam wand accessory attached |
-
----
-
-### ⚙️ Settings Binary Sensors (6 Entities)
-| Binary Sensor | Description |
-|---|---|
-| `binary_sensor.sound_enabled` | Sound / beeps enabled status |
-| `binary_sensor.energy_saving_mode` | Energy saving mode active |
-| `binary_sensor.cup_warmer` | Cup warmer active |
-| `binary_sensor.auto_shut_off_enabled` | Auto shut-off feature active |
-| `binary_sensor.power_on_disabled_remote_lock` | Remote power-on locked status |
-| `binary_sensor.water_filter_installed` | Water filter installed status |
-
----
-
-### 📶 Connectivity Binary Sensor (1 Entity)
-| Binary Sensor | Description |
-|---|---|
-| `binary_sensor.online` | Integration connected & receiving AWS IoT push updates |
+### 🚨 Binary Sensors (44 Entities)
+- **Alarms (21):** `alarm_descale`, `alarm_tank_level`, `alarm_no_coffee`, `alarm_waste`, `alarm_filter`, `alarm_ground_fine`, `alarm_broken_grinder`, `alarm_brew_unit_clean`, `alarm_clean`, `alarm_drain`, `alarm_infuser`, `alarm_motor_pos`, `alarm_heater_ntc`, `alarm_bubble`, `alarm_imbocco`, `alarm_fan`, `alarm_fridge`, `alarm_general`, `alarm_ui_memory`, `alarm_wifi_down`, `alarm_tank_presence`
+- **Peripherals (10):** `water_spout`, `jug`, `hot_jug`, `tank_presence`, `water_tank_low`, `drip_presence`, plus diagnostics `switch`, `grinder`, `brew_unit_down`, `brew_unit_up`
+- **Accessories (6, Diagnostic):** `water_accessory`, `hot_frother`, `hot_cleaning`, `cold_frother`, `cold_cleaning`, `steam_wand`
+- **Settings Read-Only Flags (6, Diagnostic):** `setting_sound`, `setting_energy_saving`, `setting_cup_warmer`, `setting_auto_off`, `setting_remote_lock`, `setting_filter`
+- **Connectivity (1, Diagnostic):** `connected`
 
 ---
 
 ## 🔵 BLE Pairing Service
 
-The integration includes a custom service `delonghi_coffee.ble_pair` to pair a machine over Bluetooth (e.g. after a Wi-Fi reset or initial setup):
+The integration provides `delonghi_coffee.ble_pair` to pair a new or Wi-Fi-reset machine over Bluetooth LE:
 
 ```yaml
 service: delonghi_coffee.ble_pair
@@ -192,11 +118,11 @@ data:
 
 ---
 
-## 🔒 Security & Architecture
+## 🔒 Architecture & Security
 
-- **Identity Provider:** Gigya (`accounts.eu1.gigya.com`) for authenticating user credentials.
-- **Push Telemetry:** AWS IoT Core (`a2612mo23mfrw1-ats.iot.eu-central-1.amazonaws.com`) via an unsigned Custom Authorizer (`dlg-prod-token-authorizer`).
-- **Shadow Desired Updates:** Writable options publish JSON patches to `$aws/things/{MachineName}/shadow/name/MachineSettings/update` under `state.desired.Editable`.
+- **Identity & Auth:** Gigya (`accounts.eu1.gigya.com`) with passwordless `sessionToken` + HMAC `getJWT` rotation; pools `EU`, `EU_US`, and `CH` are probed automatically.
+- **Cloud Telemetry & Fallback Commands:** AWS IoT Core (`a2612mo23mfrw1-ats.iot.eu-central-1.amazonaws.com:443`) over MQTT5/WSS (`dlg-prod-token-authorizer`).
+- **Local Commands (`lan2lan`):** Direct TLS WebSocket (`wss://<lan_ip>:443/ws/lan2lan`). Only RFC1918/link-local IPs are accepted (`validate_lan_host` rejects public IPs, loopbacks, and hostnames before transmitting a JWT). See [Protocol Notes](docs/PROTOCOL_NOTES.md) for all observed protocol details and quirks.
 
 ---
 
@@ -220,7 +146,5 @@ This project is an independent open-source custom integration developed for Home
 
 "De'Longhi", "Eletta", "LatteCrema", "Coffee Lounge", and related product names or logos are trademarks or registered trademarks of De'Longhi S.p.A. All product names, trademarks, and registered trademarks used in this repository are property of their respective owners and are used solely for identification, compatibility, and educational purposes.
 
-> [!CAUTION]  
-> **Use at your own risk.** This software is provided "as is", without warranty of any kind, express or implied. The author(s) and contributor(s) take no responsibility and accept no liability for any damage to your coffee machine, electrical infrastructure, property, personal injury, voided warranties, or financial loss resulting from the use, installation, or operation of this integration.
-
-
+> [!CAUTION]
+> **Use at your own risk.** Turning the appliance on or off remotely can trigger automatic hot-water rinsing cycles — always ensure the spouts and drip tray are clear before enabling remote power control. This software is provided "as is", without warranty of any kind.
