@@ -69,6 +69,7 @@ SHADOW_MACHINE_STATUS: Final = "MachineStatus"
 SHADOW_MACHINE_CAPABILITIES: Final = "MachineCapabilities"
 SHADOW_MACHINE_SETTINGS: Final = "MachineSettings"
 SHADOW_BREWING_STATISTICS: Final = "BrewingStatisticsTotals"
+SHADOW_DRINK_VISIBILITY: Final = "DrinkVisibility"
 SHADOW_BEAN_SYSTEMS: Final = "BeanSystems"
 SHADOW_SCHEDULES: Final = "Schedules"
 

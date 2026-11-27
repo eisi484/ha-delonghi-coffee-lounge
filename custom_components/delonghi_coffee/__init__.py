@@ -57,6 +57,7 @@ from .const import (
     MQTT_SUBSCRIBE_TIMEOUT_SECONDS,
     PLATFORMS,
     SHADOW_BREWING_STATISTICS,
+    SHADOW_DRINK_VISIBILITY,
     SHADOW_MACHINE_CAPABILITIES,
     SHADOW_MACHINE_SETTINGS,
     SHADOW_MACHINE_STATUS,
@@ -78,7 +79,7 @@ from .lan import (
     validate_lan_host,
 )
 from .redact import get_logger, mask_serial
-from .statistics import parse_brewing_statistics
+from .statistics import parse_brewing_statistics, parse_drink_visibility
 
 _LOGGER = get_logger(__name__)
 
@@ -116,6 +117,7 @@ class DeLonghiMqttClient:
         self.data: dict[str, Any] = {}
         self.connected = False
         self.statistics_supported: bool | None = None
+        self.drink_visibility_supported: bool | None = None
 
         self._client: Any = None
         self._crt_resources: tuple[Any, Any, Any, Any] | None = None
@@ -296,15 +298,21 @@ class DeLonghiMqttClient:
             self._client = client
             self._subscribe_and_request(mqtt5)
             _LOGGER.info("De'Longhi MQTT connected for %s", mask_serial(self.machine_name))
-            if self.enable_statistics and self.statistics_supported is not False:
+            if self._wants_optional_shadows():
                 self.hass.loop.call_soon_threadsafe(self._schedule_statistics_fetch_on_loop)
+
+    def _wants_optional_shadows(self) -> bool:
+        return bool(
+            (self.enable_statistics and self.statistics_supported is not False)
+            or self.drink_visibility_supported is not False
+        )
 
     async def _async_fetch_statistics(self) -> None:
         await self.hass.async_add_executor_job(self.request_statistics_refresh)
 
     @callback
     def _schedule_statistics_fetch_on_loop(self) -> None:
-        if not self._stopped and self.enable_statistics and self.statistics_supported is not False:
+        if not self._stopped and self._wants_optional_shadows():
             self.hass.async_create_background_task(
                 self._async_fetch_statistics(),
                 f"{DOMAIN} statistics fetch ({mask_serial(self.machine_name)})",
@@ -343,29 +351,41 @@ class DeLonghiMqttClient:
             )
 
     def request_statistics_refresh(self) -> None:
-        """Read BrewingStatisticsTotals in an isolated one-shot MQTT5 session.
+        """Read BrewingStatisticsTotals and DrinkVisibility in an isolated one-shot MQTT5 session.
 
         Kept separate from the main push connection so shadow authorization or
         unsupported-shadow rejections can never interfere with MachineStatus,
         MachineCapabilities, or MachineSettings.
         """
-        if self._stopped or not self.enable_statistics or self.statistics_supported is False:
+        if self._stopped or not self._wants_optional_shadows():
             return
         from concurrent.futures import Future
         from awscrt import io, mqtt5
 
+        target_shadows: list[str] = []
+        if self.enable_statistics and self.statistics_supported is not False:
+            target_shadows.append(SHADOW_BREWING_STATISTICS)
+        if self.drink_visibility_supported is not False:
+            target_shadows.append(SHADOW_DRINK_VISIBILITY)
+        if not target_shadows:
+            return
+
         try:
             token = self.api.get_fresh_token()
         except Exception:  # noqa: BLE001
-            _LOGGER.debug("De'Longhi statistics skipped: token unavailable", exc_info=True)
+            _LOGGER.debug("De'Longhi optional shadows skipped: token unavailable", exc_info=True)
             return
 
         _, _, client_bootstrap, tls_ctx = self._ensure_crt_resources(io)
         connected_future: Future[bool] = Future()
         done_event = threading.Event()
-        accepted_topic = f"$aws/things/{self.machine_name}/shadow/name/{SHADOW_BREWING_STATISTICS}/get/accepted"
-        rejected_topic = f"$aws/things/{self.machine_name}/shadow/name/{SHADOW_BREWING_STATISTICS}/get/rejected"
-        get_topic = f"$aws/things/{self.machine_name}/shadow/name/{SHADOW_BREWING_STATISTICS}/get"
+        pending_lock = threading.Lock()
+        pending_shadows: set[str] = set()
+        watch_topics: dict[str, str] = {}
+        for shadow in target_shadows:
+            base_s = f"$aws/things/{self.machine_name}/shadow/name/{shadow}"
+            watch_topics[f"{base_s}/get/accepted"] = shadow
+            watch_topics[f"{base_s}/get/rejected"] = shadow
 
         def ws_handshake_transform(transform_args: Any) -> None:
             request = transform_args.http_request
@@ -378,15 +398,19 @@ class DeLonghiMqttClient:
 
         def on_failure(data: Any) -> None:
             if not connected_future.done():
-                connected_future.set_exception(getattr(data, "exception", RuntimeError("stats connect failed")))
+                connected_future.set_exception(getattr(data, "exception", RuntimeError("optional shadows connect failed")))
 
         def on_publish(publish_packet_data: Any) -> None:
             try:
                 self._handle_publish(publish_packet_data)
             finally:
                 topic = publish_packet_data.publish_packet.topic
-                if topic in (accepted_topic, rejected_topic):
-                    done_event.set()
+                shadow_name = watch_topics.get(topic)
+                if shadow_name is not None:
+                    with pending_lock:
+                        pending_shadows.discard(shadow_name)
+                        if not pending_shadows:
+                            done_event.set()
 
         client = mqtt5.Client(
             mqtt5.ClientOptions(
@@ -409,31 +433,46 @@ class DeLonghiMqttClient:
         try:
             client.start()
             connected_future.result(timeout=10)
-            suback = client.subscribe(
-                mqtt5.SubscribePacket(
-                    subscriptions=[
-                        mqtt5.Subscription(topic_filter=accepted_topic, qos=mqtt5.QoS.AT_LEAST_ONCE),
-                        mqtt5.Subscription(topic_filter=rejected_topic, qos=mqtt5.QoS.AT_LEAST_ONCE),
-                    ]
+            allowed_shadows: list[str] = []
+            for shadow in target_shadows:
+                base_s = f"$aws/things/{self.machine_name}/shadow/name/{shadow}"
+                suback = client.subscribe(
+                    mqtt5.SubscribePacket(
+                        subscriptions=[
+                            mqtt5.Subscription(topic_filter=f"{base_s}/get/accepted", qos=mqtt5.QoS.AT_LEAST_ONCE),
+                            mqtt5.Subscription(topic_filter=f"{base_s}/get/rejected", qos=mqtt5.QoS.AT_LEAST_ONCE),
+                        ]
+                    )
+                ).result(timeout=5)
+                reason_codes = getattr(suback, "reason_codes", None)
+                if reason_codes is not None:
+                    code_vals = [getattr(rc, "value", rc) for rc in reason_codes]
+                    _LOGGER.debug("De'Longhi %s SUBACK codes: %s", shadow, code_vals)
+                    if code_vals and all(isinstance(c, int) and c >= 0x80 for c in code_vals):
+                        if shadow == SHADOW_BREWING_STATISTICS:
+                            self.statistics_supported = False
+                        elif shadow == SHADOW_DRINK_VISIBILITY:
+                            self.drink_visibility_supported = False
+                        continue
+                allowed_shadows.append(shadow)
+
+            if not allowed_shadows:
+                return
+
+            with pending_lock:
+                pending_shadows.update(allowed_shadows)
+
+            for shadow in allowed_shadows:
+                client.publish(
+                    mqtt5.PublishPacket(
+                        topic=f"$aws/things/{self.machine_name}/shadow/name/{shadow}/get",
+                        payload=b"{}",
+                        qos=mqtt5.QoS.AT_LEAST_ONCE,
+                    )
                 )
-            ).result(timeout=5)
-            reason_codes = getattr(suback, "reason_codes", None)
-            if reason_codes is not None:
-                code_vals = [getattr(rc, "value", rc) for rc in reason_codes]
-                _LOGGER.debug("De'Longhi statistics SUBACK codes: %s", code_vals)
-                if code_vals and all(isinstance(c, int) and c >= 0x80 for c in code_vals):
-                    self.statistics_supported = False
-                    return
-            client.publish(
-                mqtt5.PublishPacket(
-                    topic=get_topic,
-                    payload=b"{}",
-                    qos=mqtt5.QoS.AT_LEAST_ONCE,
-                )
-            )
             done_event.wait(timeout=6)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("De'Longhi statistics shadow unavailable (%s: %s)", type(err).__name__, err)
+            _LOGGER.debug("De'Longhi optional shadow fetch failed (%s: %s)", type(err).__name__, err)
         finally:
             try:
                 client.stop()
@@ -472,6 +511,15 @@ class DeLonghiMqttClient:
             self.statistics_supported = False
             return
 
+        if f"/{SHADOW_DRINK_VISIBILITY}/get/rejected" in topic:
+            if self.drink_visibility_supported is not False:
+                _LOGGER.debug(
+                    "DrinkVisibility shadow rejected for %s; disabling visibility refresh",
+                    mask_serial(self.machine_name),
+                )
+            self.drink_visibility_supported = False
+            return
+
         reported = payload.get("state", {}).get("reported", {})
         if not isinstance(reported, dict):
             return
@@ -485,6 +533,9 @@ class DeLonghiMqttClient:
         elif f"/{SHADOW_BREWING_STATISTICS}/" in topic:
             self.statistics_supported = True
             self.data["statistics"] = parse_brewing_statistics(reported)
+        elif f"/{SHADOW_DRINK_VISIBILITY}/" in topic:
+            self.drink_visibility_supported = True
+            self.data["drink_visibility"] = parse_drink_visibility(reported)
         else:
             _LOGGER.debug("Unhandled shadow topic: %s", topic)
             return

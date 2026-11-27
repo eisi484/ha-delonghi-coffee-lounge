@@ -141,6 +141,177 @@
       },
       "recipe_iced_latte_macchiato_brew_count": {
         "name": "Iced Latte Macchiato brew count"
+      },
+      "visible_drinks": {
+        "name": "Visible drinks count"
+      },
+      "recipe_espresso_brew_count": {
+        "name": "Espresso brew count"
+      },
+      "recipe_2x_espresso_brew_count": {
+        "name": "2x Espresso brew count"
+      },
+      "recipe_doppio_plus_brew_count": {
+        "name": "Doppio+ brew count"
+      },
+      "recipe_americano_brew_count": {
+        "name": "Americano brew count"
+      },
+      "recipe_caffe_latte_brew_count": {
+        "name": "Caffè Latte brew count"
+      },
+      "recipe_flat_white_brew_count": {
+        "name": "Flat White brew count"
+      },
+      "recipe_espresso_macchiato_brew_count": {
+        "name": "Espresso Macchiato brew count"
+      },
+      "recipe_hot_milk_brew_count": {
+        "name": "Hot Milk brew count"
+      },
+      "recipe_cappuccino_doppio_brew_count": {
+        "name": "Cappuccino Doppio brew count"
+      },
+      "recipe_cappuccino_mix_brew_count": {
+        "name": "Cappuccino Mix brew count"
+      },
+      "recipe_hot_water_brew_count": {
+        "name": "Hot Water brew count"
+      },
+      "recipe_espresso_lungo_brew_count": {
+        "name": "Espresso Lungo brew count"
+      },
+      "recipe_tea_brew_count": {
+        "name": "Tea brew count"
+      },
+      "recipe_coffee_pot_brew_count": {
+        "name": "Coffee Pot brew count"
+      },
+      "recipe_cortado_brew_count": {
+        "name": "Cortado brew count"
+      },
+      "recipe_brew_over_ice_brew_count": {
+        "name": "Brew Over Ice brew count"
+      },
+      "recipe_verlaengerter_brew_count": {
+        "name": "Verlängerter brew count"
+      },
+      "recipe_cafe_au_lait_brew_count": {
+        "name": "Café au Lait brew count"
+      },
+      "recipe_galao_brew_count": {
+        "name": "Galão brew count"
+      },
+      "recipe_red_eye_brew_count": {
+        "name": "Red Eye brew count"
+      },
+      "recipe_espresso_intenso_brew_count": {
+        "name": "Espresso Intenso brew count"
+      },
+      "recipe_ristretto_napoletano_brew_count": {
+        "name": "Ristretto Napoletano brew count"
+      },
+      "recipe_babyccino_brew_count": {
+        "name": "Babyccino brew count"
+      },
+      "recipe_milchkaffee_brew_count": {
+        "name": "Milchkaffee brew count"
+      },
+      "recipe_koffie_verkeerd_brew_count": {
+        "name": "Koffie Verkeerd brew count"
+      },
+      "recipe_iced_americano_brew_count": {
+        "name": "Iced Americano brew count"
+      },
+      "recipe_iced_cappuccino_brew_count": {
+        "name": "Iced Cappuccino brew count"
+      },
+      "recipe_iced_cappuccino_mix_brew_count": {
+        "name": "Iced Cappuccino Mix brew count"
+      },
+      "recipe_iced_flat_white_brew_count": {
+        "name": "Iced Flat White brew count"
+      },
+      "recipe_iced_cold_milk_brew_count": {
+        "name": "Iced Cold Milk brew count"
+      },
+      "recipe_iced_caffe_latte_brew_count": {
+        "name": "Iced Caffè Latte brew count"
+      },
+      "recipe_over_ice_espresso_brew_count": {
+        "name": "Over Ice Espresso brew count"
+      },
+      "recipe_mug_americano_brew_count": {
+        "name": "Mug Americano brew count"
+      },
+      "recipe_mug_cappuccino_brew_count": {
+        "name": "Mug Cappuccino brew count"
+      },
+      "recipe_mug_latte_macchiato_brew_count": {
+        "name": "Mug Latte Macchiato brew count"
+      },
+      "recipe_mug_caffe_latte_brew_count": {
+        "name": "Mug Caffè Latte brew count"
+      },
+      "recipe_mug_cappuccino_mix_brew_count": {
+        "name": "Mug Cappuccino Mix brew count"
+      },
+      "recipe_mug_flat_white_brew_count": {
+        "name": "Mug Flat White brew count"
+      },
+      "recipe_mug_hot_milk_brew_count": {
+        "name": "Mug Hot Milk brew count"
+      },
+      "recipe_mug_coffee_brew_count": {
+        "name": "Mug Coffee brew count"
+      },
+      "recipe_mug_iced_brew_over_ice_brew_count": {
+        "name": "Mug Iced Brew Over Ice brew count"
+      },
+      "recipe_mug_iced_americano_brew_count": {
+        "name": "Mug Iced Americano brew count"
+      },
+      "recipe_mug_iced_cappuccino_brew_count": {
+        "name": "Mug Iced Cappuccino brew count"
+      },
+      "recipe_mug_iced_latte_macchiato_brew_count": {
+        "name": "Mug Iced Latte Macchiato brew count"
+      },
+      "recipe_mug_iced_caffe_latte_brew_count": {
+        "name": "Mug Iced Caffè Latte brew count"
+      },
+      "recipe_mug_iced_cappuccino_mix_brew_count": {
+        "name": "Mug Iced Cappuccino Mix brew count"
+      },
+      "recipe_mug_iced_flat_white_brew_count": {
+        "name": "Mug Iced Flat White brew count"
+      },
+      "recipe_mug_iced_cold_milk_brew_count": {
+        "name": "Mug Iced Cold Milk brew count"
+      },
+      "recipe_cold_brew_coffee_brew_count": {
+        "name": "Cold Brew Coffee brew count"
+      },
+      "recipe_cold_brew_coffee_essence_brew_count": {
+        "name": "Cold Brew Coffee Essence brew count"
+      },
+      "recipe_cold_brew_coffee_pot_brew_count": {
+        "name": "Cold Brew Coffee Pot brew count"
+      },
+      "recipe_cold_brew_latte_brew_count": {
+        "name": "Cold Brew Latte brew count"
+      },
+      "recipe_cold_brew_cappuccino_brew_count": {
+        "name": "Cold Brew Cappuccino brew count"
+      },
+      "recipe_cold_brew_mug_brew_count": {
+        "name": "Cold Brew Mug brew count"
+      },
+      "recipe_cold_brew_latte_mug_brew_count": {
+        "name": "Cold Brew Latte Mug brew count"
+      },
+      "recipe_cold_brew_cappuccino_mug_brew_count": {
+        "name": "Cold Brew Cappuccino Mug brew count"
       }
     },
     "binary_sensor": {

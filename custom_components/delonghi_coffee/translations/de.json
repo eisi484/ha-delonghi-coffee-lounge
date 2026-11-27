@@ -141,6 +141,177 @@
       },
       "recipe_iced_latte_macchiato_brew_count": {
         "name": "Iced Latte Macchiato Bezüge"
+      },
+      "visible_drinks": {
+        "name": "Sichtbare Getränke (Anzahl)"
+      },
+      "recipe_espresso_brew_count": {
+        "name": "Espresso Bezüge"
+      },
+      "recipe_2x_espresso_brew_count": {
+        "name": "2x Espresso Bezüge"
+      },
+      "recipe_doppio_plus_brew_count": {
+        "name": "Doppio+ Bezüge"
+      },
+      "recipe_americano_brew_count": {
+        "name": "Americano Bezüge"
+      },
+      "recipe_caffe_latte_brew_count": {
+        "name": "Caffè Latte Bezüge"
+      },
+      "recipe_flat_white_brew_count": {
+        "name": "Flat White Bezüge"
+      },
+      "recipe_espresso_macchiato_brew_count": {
+        "name": "Espresso Macchiato Bezüge"
+      },
+      "recipe_hot_milk_brew_count": {
+        "name": "Heiße Milch Bezüge"
+      },
+      "recipe_cappuccino_doppio_brew_count": {
+        "name": "Cappuccino Doppio Bezüge"
+      },
+      "recipe_cappuccino_mix_brew_count": {
+        "name": "Cappuccino Mix Bezüge"
+      },
+      "recipe_hot_water_brew_count": {
+        "name": "Heißwasser Bezüge"
+      },
+      "recipe_espresso_lungo_brew_count": {
+        "name": "Espresso Lungo Bezüge"
+      },
+      "recipe_tea_brew_count": {
+        "name": "Tee Bezüge"
+      },
+      "recipe_coffee_pot_brew_count": {
+        "name": "Kaffeekanne Bezüge"
+      },
+      "recipe_cortado_brew_count": {
+        "name": "Cortado Bezüge"
+      },
+      "recipe_brew_over_ice_brew_count": {
+        "name": "Brew Over Ice Bezüge"
+      },
+      "recipe_verlaengerter_brew_count": {
+        "name": "Verlängerter Bezüge"
+      },
+      "recipe_cafe_au_lait_brew_count": {
+        "name": "Café au Lait Bezüge"
+      },
+      "recipe_galao_brew_count": {
+        "name": "Galão Bezüge"
+      },
+      "recipe_red_eye_brew_count": {
+        "name": "Red Eye Bezüge"
+      },
+      "recipe_espresso_intenso_brew_count": {
+        "name": "Espresso Intenso Bezüge"
+      },
+      "recipe_ristretto_napoletano_brew_count": {
+        "name": "Ristretto Napoletano Bezüge"
+      },
+      "recipe_babyccino_brew_count": {
+        "name": "Babyccino Bezüge"
+      },
+      "recipe_milchkaffee_brew_count": {
+        "name": "Milchkaffee Bezüge"
+      },
+      "recipe_koffie_verkeerd_brew_count": {
+        "name": "Koffie Verkeerd Bezüge"
+      },
+      "recipe_iced_americano_brew_count": {
+        "name": "Iced Americano Bezüge"
+      },
+      "recipe_iced_cappuccino_brew_count": {
+        "name": "Iced Cappuccino Bezüge"
+      },
+      "recipe_iced_cappuccino_mix_brew_count": {
+        "name": "Iced Cappuccino Mix Bezüge"
+      },
+      "recipe_iced_flat_white_brew_count": {
+        "name": "Iced Flat White Bezüge"
+      },
+      "recipe_iced_cold_milk_brew_count": {
+        "name": "Iced Kalte Milch Bezüge"
+      },
+      "recipe_iced_caffe_latte_brew_count": {
+        "name": "Iced Caffè Latte Bezüge"
+      },
+      "recipe_over_ice_espresso_brew_count": {
+        "name": "Over Ice Espresso Bezüge"
+      },
+      "recipe_mug_americano_brew_count": {
+        "name": "Mug Americano Bezüge"
+      },
+      "recipe_mug_cappuccino_brew_count": {
+        "name": "Mug Cappuccino Bezüge"
+      },
+      "recipe_mug_latte_macchiato_brew_count": {
+        "name": "Mug Latte Macchiato Bezüge"
+      },
+      "recipe_mug_caffe_latte_brew_count": {
+        "name": "Mug Caffè Latte Bezüge"
+      },
+      "recipe_mug_cappuccino_mix_brew_count": {
+        "name": "Mug Cappuccino Mix Bezüge"
+      },
+      "recipe_mug_flat_white_brew_count": {
+        "name": "Mug Flat White Bezüge"
+      },
+      "recipe_mug_hot_milk_brew_count": {
+        "name": "Mug Heiße Milch Bezüge"
+      },
+      "recipe_mug_coffee_brew_count": {
+        "name": "Mug Kaffee Bezüge"
+      },
+      "recipe_mug_iced_brew_over_ice_brew_count": {
+        "name": "Mug Iced Brew Over Ice Bezüge"
+      },
+      "recipe_mug_iced_americano_brew_count": {
+        "name": "Mug Iced Americano Bezüge"
+      },
+      "recipe_mug_iced_cappuccino_brew_count": {
+        "name": "Mug Iced Cappuccino Bezüge"
+      },
+      "recipe_mug_iced_latte_macchiato_brew_count": {
+        "name": "Mug Iced Latte Macchiato Bezüge"
+      },
+      "recipe_mug_iced_caffe_latte_brew_count": {
+        "name": "Mug Iced Caffè Latte Bezüge"
+      },
+      "recipe_mug_iced_cappuccino_mix_brew_count": {
+        "name": "Mug Iced Cappuccino Mix Bezüge"
+      },
+      "recipe_mug_iced_flat_white_brew_count": {
+        "name": "Mug Iced Flat White Bezüge"
+      },
+      "recipe_mug_iced_cold_milk_brew_count": {
+        "name": "Mug Iced Kalte Milch Bezüge"
+      },
+      "recipe_cold_brew_coffee_brew_count": {
+        "name": "Cold Brew Coffee Bezüge"
+      },
+      "recipe_cold_brew_coffee_essence_brew_count": {
+        "name": "Cold Brew Coffee Essence Bezüge"
+      },
+      "recipe_cold_brew_coffee_pot_brew_count": {
+        "name": "Cold Brew Kaffeekanne Bezüge"
+      },
+      "recipe_cold_brew_latte_brew_count": {
+        "name": "Cold Brew Latte Bezüge"
+      },
+      "recipe_cold_brew_cappuccino_brew_count": {
+        "name": "Cold Brew Cappuccino Bezüge"
+      },
+      "recipe_cold_brew_mug_brew_count": {
+        "name": "Cold Brew Mug Bezüge"
+      },
+      "recipe_cold_brew_latte_mug_brew_count": {
+        "name": "Cold Brew Latte Mug Bezüge"
+      },
+      "recipe_cold_brew_cappuccino_mug_brew_count": {
+        "name": "Cold Brew Cappuccino Mug Bezüge"
       }
     },
     "binary_sensor": {

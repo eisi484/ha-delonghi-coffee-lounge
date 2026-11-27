@@ -126,3 +126,16 @@ Static string inspection of `com.delonghigroup.daedalus` v1.5.0 (build 318) `lib
 - **Other `libapp.so` command strings (untested on `ECAM47080`):** `ServiceRequest`, `ResetRecipeRequest`, `SetCustomRecipe` / `SetCustomRecipeRequest`, `SetProfileRecipe` / `SetProfileRecipeRequest`, `WriteUserProfileRequest` / `DeleteUserProfileRequest`.
 - **Cloud environment note:** Static strings also list fallback EU/US IoT Core hosts and REST API stages (`dlg-qlt`, `dlg-dev`), though `ECAM47080` EU production traffic uses `8q8c9xktb0...` and `a2612mo23mfrw1-ats...`.
 - **Warning against static-only inversions:** Some static notes from `libapp.so` list `TurnOnOff: 1` as ON and `2` as OFF; live `ECAM47080` execution proves **`1 = OFF (Standby)`** and **`2 = ON (Warm-up)`**. Always verify state transitions against live telemetry before shipping new active commands.
+
+---
+
+## 7. Verified `ECAM47080` (`SKU 0132250242`) Drink ID Catalog
+
+Cross-referencing the live `DrinkVisibility` + `BrewingStatisticsTotals.Recipes` shadows with De'Longhi's public ContentStack `prod_drink` CMS entries for `ECAM47080` (`0132250242`) confirms all **70** recipe IDs (`64` built-in drinks + `6` custom slots `230–235`; see `statistics.py` for the full dictionary):
+
+- **Hot Coffee & Classics (`1–40`):** `1` Espresso, `3` Long (also UI-labeled Filter Coffee on some SKUs), `4` 2x Espresso, `5` Doppio+, `6` Americano, `7` Cappuccino, `8` Latte Macchiato, `9` Caffè Latte, `10` Flat White, `11` Espresso Macchiato, `12` Hot Milk, `13` Cappuccino Doppio, `15` Cappuccino Mix, `16` Hot Water, `20` Espresso Lungo, `22` Tea, `23` Coffee Pot, `24` Cortado, `27` Brew Over Ice, `28` Verlängerter, `29` Café con Leche, `30` Café au Lait, `31` Galão, `32` Drip Style, `33` Caffè Crema, `34` Red Eye, `35` Black Eye, `36` Espresso Intenso, `37` Ristretto Napoletano, `38` Babyccino, `39` Milchkaffee, `40` Koffie Verkeerd
+- **Iced (`50–57`):** `50` Iced Americano, `51` Iced Cappuccino, `52` Iced Latte Macchiato, `53` Iced Cappuccino Mix, `54` Iced Flat White, `55` Iced Cold Milk, `56` Iced Caffè Latte, `57` Over Ice Espresso
+- **Mug Hot (`80–87`):** `80` Mug Americano, `81` Mug Cappuccino, `82` Mug Latte Macchiato, `83` Mug Caffè Latte, `84` Mug Cappuccino Mix, `85` Mug Flat White, `86` Mug Hot Milk, `87` Mug Coffee
+- **Mug Iced (`100–107`):** `100` Mug Iced Brew Over Ice, `101` Mug Iced Americano, `102` Mug Iced Cappuccino, `103` Mug Iced Latte Macchiato, `104` Mug Iced Caffè Latte, `105` Mug Iced Cappuccino Mix, `106` Mug Iced Flat White, `107` Mug Iced Cold Milk
+- **Cold Brew & Cold Brew Mug (`120–124`, `140–142`):** `120` Cold Brew Coffee, `121` Cold Brew Coffee Essence, `122` Cold Brew Coffee Pot, `123` Cold Brew Latte, `124` Cold Brew Cappuccino, `140` Cold Brew Mug, `141` Cold Brew Latte Mug, `142` Cold Brew Cappuccino Mug
+- **Custom Recipe Slots (`230–235`):** `230–235` `CustomBev1–CustomBev6` (matching `MachineCapabilities.CustomizedDrinks = 6`)

@@ -24,7 +24,12 @@ from .const import (
     SIGNAL_UPDATE,
 )
 from .entity import DeLonghiPushEntity
-from .statistics import BrewingStatistics, recipe_translation_key
+from .statistics import (
+    BrewingStatistics,
+    DrinkVisibility,
+    recipe_display_name,
+    recipe_translation_key,
+)
 
 _MAX_RECIPE_SENSORS = 256
 
@@ -373,6 +378,26 @@ class DeLonghiBrewingStatisticSensor(_DeLonghiStatsSensor):
         stats = self._stats()
         return stats.counters.get(self._key) if stats else None
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        if self._key != "brew_count":
+            return {}
+        stats = self._stats()
+        if not stats:
+            return {}
+        attrs: dict[str, Any] = {}
+        if stats.extra_shot is not None:
+            attrs["extra_shot"] = stats.extra_shot
+        if stats.all_clusters:
+            attrs["clusters"] = dict(stats.all_clusters)
+        if stats.aroma:
+            attrs["aroma"] = dict(stats.aroma)
+        if stats.length:
+            attrs["length"] = dict(stats.length)
+        if stats.coffee_moments:
+            attrs["coffee_moments"] = dict(stats.coffee_moments)
+        return attrs
+
 
 class DeLonghiClusterBrewCountSensor(_DeLonghiStatsSensor):
     """Hot or cold lifetime brew counter."""
@@ -427,9 +452,10 @@ class DeLonghiRecipeBrewCountSensor(_DeLonghiStatsSensor):
         self._recipe_id = recipe_id
         self._object_id = f"recipe_{recipe_id}_brew_count"
         self._attr_unique_id = f"{self._machine_name}_{self._object_id}"
-        self._attr_extra_state_attributes = {"recipe_id": recipe_id}
 
         model = device_info.get("machineModel") or self._mqtt.data.get("capabilities", {}).get("MachineModelUI")
+        self._model = model
+        self._drink_name = recipe_display_name(model, recipe_id)
         mapped = recipe_translation_key(model, recipe_id)
         self._attr_translation_key = mapped or "recipe_brew_count"
         if mapped is None:
@@ -443,6 +469,58 @@ class DeLonghiRecipeBrewCountSensor(_DeLonghiStatsSensor):
     def native_value(self) -> int | None:
         stats = self._stats()
         return stats.recipes.get(self._recipe_id) if stats else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        attrs: dict[str, Any] = {"recipe_id": self._recipe_id}
+        if self._drink_name:
+            attrs["drink_name"] = self._drink_name
+        vis = self._mqtt.data.get("drink_visibility")
+        if isinstance(vis, DrinkVisibility) and self._recipe_id in vis.flags:
+            attrs["visible"] = vis.flags[self._recipe_id]
+        return attrs
+
+
+class DeLonghiVisibleDrinksSensor(DeLonghiSensorBase):
+    """Count and recipe catalog breakdown from the DrinkVisibility shadow."""
+
+    _attr_icon = "mdi:format-list-bulleted"
+    _attr_translation_key = "visible_drinks"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
+        super().__init__(mqtt_client, device_info)
+        self._attr_unique_id = f"{self._machine_name}_visible_drinks"
+        self._model = device_info.get("machineModel")
+
+    def _visibility(self) -> DrinkVisibility | None:
+        vis = self._mqtt.data.get("drink_visibility")
+        return vis if isinstance(vis, DrinkVisibility) else None
+
+    @property
+    def native_value(self) -> int | None:
+        vis = self._visibility()
+        return vis.visible_count if vis else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        vis = self._visibility()
+        if not vis:
+            return {}
+        model = self._model or self._mqtt.data.get("capabilities", {}).get("MachineModelUI")
+        return {
+            "total_slots": vis.total_count,
+            "visible_recipe_ids": vis.visible_ids,
+            "hidden_recipe_ids": vis.hidden_ids,
+            "visible_drinks": {
+                str(rid): recipe_display_name(model, rid) or f"Recipe {rid}"
+                for rid in vis.visible_ids
+            },
+            "hidden_drinks": {
+                str(rid): recipe_display_name(model, rid) or f"Recipe {rid}"
+                for rid in vis.hidden_ids
+            },
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -480,50 +558,53 @@ async def async_setup_entry(
         ]
     )
 
-    if not enable_statistics:
-        return
-
     added_counters: set[str] = set()
     added_clusters: set[str] = set()
     added_recipes: set[int] = set()
     added_hours = False
+    added_visible_drinks = False
 
     @callback
-    def _discover_statistics_entities() -> None:
-        nonlocal added_hours
-        stats = mqtt_client.data.get("statistics")
-        if not isinstance(stats, BrewingStatistics):
-            return
-
+    def _discover_dynamic_sensors() -> None:
+        nonlocal added_hours, added_visible_drinks
         new: list[SensorEntity] = []
-        for key in BREWING_STATISTICS_KEYS.values():
-            if key in stats.counters and key not in added_counters:
-                added_counters.add(key)
-                new.append(DeLonghiBrewingStatisticSensor(mqtt_client, device_info, key=key))
 
-        for key in BREWING_CLUSTER_KEYS.values():
-            if key in stats.clusters and key not in added_clusters:
-                added_clusters.add(key)
-                new.append(DeLonghiClusterBrewCountSensor(mqtt_client, device_info, key=key))
+        vis = mqtt_client.data.get("drink_visibility")
+        if isinstance(vis, DrinkVisibility) and vis.flags and not added_visible_drinks:
+            added_visible_drinks = True
+            new.append(DeLonghiVisibleDrinksSensor(mqtt_client, device_info))
 
-        if stats.time_of_day and not added_hours:
-            added_hours = True
-            new.append(DeLonghiBrewingHoursSensor(mqtt_client, device_info))
+        if enable_statistics:
+            stats = mqtt_client.data.get("statistics")
+            if isinstance(stats, BrewingStatistics):
+                for key in BREWING_STATISTICS_KEYS.values():
+                    if key in stats.counters and key not in added_counters:
+                        added_counters.add(key)
+                        new.append(DeLonghiBrewingStatisticSensor(mqtt_client, device_info, key=key))
 
-        for recipe_id in sorted(stats.recipes):
-            if recipe_id in added_recipes or len(added_recipes) >= _MAX_RECIPE_SENSORS:
-                continue
-            added_recipes.add(recipe_id)
-            new.append(DeLonghiRecipeBrewCountSensor(mqtt_client, device_info, recipe_id=recipe_id))
+                for key in BREWING_CLUSTER_KEYS.values():
+                    if key in stats.clusters and key not in added_clusters:
+                        added_clusters.add(key)
+                        new.append(DeLonghiClusterBrewCountSensor(mqtt_client, device_info, key=key))
+
+                if stats.time_of_day and not added_hours:
+                    added_hours = True
+                    new.append(DeLonghiBrewingHoursSensor(mqtt_client, device_info))
+
+                for recipe_id in sorted(stats.recipes):
+                    if recipe_id in added_recipes or len(added_recipes) >= _MAX_RECIPE_SENSORS:
+                        continue
+                    added_recipes.add(recipe_id)
+                    new.append(DeLonghiRecipeBrewCountSensor(mqtt_client, device_info, recipe_id=recipe_id))
 
         if new:
             async_add_entities(new)
 
-    _discover_statistics_entities()
+    _discover_dynamic_sensors()
     entry.async_on_unload(
         async_dispatcher_connect(
             hass,
             SIGNAL_UPDATE.format(machine_name=device_info["machineName"]),
-            _discover_statistics_entities,
+            _discover_dynamic_sensors,
         )
     )

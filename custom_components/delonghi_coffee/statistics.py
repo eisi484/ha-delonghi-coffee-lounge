@@ -1,8 +1,9 @@
-"""Pure parser and model mapping for AWS IoT `BrewingStatisticsTotals` shadow."""
+"""Pure parsers and Eletta Ultra drink mapping for AWS IoT statistics and DrinkVisibility."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Any
 
 from .const import (
@@ -12,20 +13,153 @@ from .const import (
 )
 
 _MAX_RECIPE_ID = (1 << 32) - 1
+_DRINK_VISIBILITY_RE = re.compile(r"^id_(\d+)$")
 
 ELETTA_ULTRA_MODELS: frozenset[str] = frozenset(
     {"ECAM47070", "ECAM47075", "ECAM47075TXB", "ECAM47080", "ECAM47285MB"}
 )
 
+# Canonical drink names verified from De'Longhi ContentStack catalog for ECAM47080 (SKU 0132250242).
+ELETTA_ULTRA_DRINK_NAMES: dict[int, str] = {
+    1: "Espresso",
+    3: "Long",
+    4: "2x Espresso",
+    5: "Doppio+",
+    6: "Americano",
+    7: "Cappuccino",
+    8: "Latte Macchiato",
+    9: "Caffè Latte",
+    10: "Flat White",
+    11: "Espresso Macchiato",
+    12: "Hot Milk",
+    13: "Cappuccino Doppio",
+    15: "Cappuccino Mix",
+    16: "Hot Water",
+    20: "Espresso Lungo",
+    22: "Tea",
+    23: "Coffee Pot",
+    24: "Cortado",
+    27: "Brew Over Ice",
+    28: "Verlängerter",
+    29: "Café con Leche",
+    30: "Café au Lait",
+    31: "Galão",
+    32: "Drip Style",
+    33: "Caffè Crema",
+    34: "Red Eye",
+    35: "Black Eye",
+    36: "Espresso Intenso",
+    37: "Ristretto Napoletano",
+    38: "Babyccino",
+    39: "Milchkaffee",
+    40: "Koffie Verkeerd",
+    50: "Iced Americano",
+    51: "Iced Cappuccino",
+    52: "Iced Latte Macchiato",
+    53: "Iced Cappuccino Mix",
+    54: "Iced Flat White",
+    55: "Iced Cold Milk",
+    56: "Iced Caffè Latte",
+    57: "Over Ice Espresso",
+    80: "Mug Americano",
+    81: "Mug Cappuccino",
+    82: "Mug Latte Macchiato",
+    83: "Mug Caffè Latte",
+    84: "Mug Cappuccino Mix",
+    85: "Mug Flat White",
+    86: "Mug Hot Milk",
+    87: "Mug Coffee",
+    100: "Mug Iced Brew Over Ice",
+    101: "Mug Iced Americano",
+    102: "Mug Iced Cappuccino",
+    103: "Mug Iced Latte Macchiato",
+    104: "Mug Iced Caffè Latte",
+    105: "Mug Iced Cappuccino Mix",
+    106: "Mug Iced Flat White",
+    107: "Mug Iced Cold Milk",
+    120: "Cold Brew Coffee",
+    121: "Cold Brew Coffee Essence",
+    122: "Cold Brew Coffee Pot",
+    123: "Cold Brew Latte",
+    124: "Cold Brew Cappuccino",
+    140: "Cold Brew Mug",
+    141: "Cold Brew Latte Mug",
+    142: "Cold Brew Cappuccino Mug",
+    230: "Custom 1",
+    231: "Custom 2",
+    232: "Custom 3",
+    233: "Custom 4",
+    234: "Custom 5",
+    235: "Custom 6",
+}
+
+# Translation keys for BrewingStatisticsTotals.Recipes entries on Eletta Ultra.
+# Existing 8 keys are preserved verbatim for backwards compatibility.
 ELETTA_ULTRA_RECIPE_KEYS: dict[int, str] = {
+    1: "recipe_espresso_brew_count",
     3: "recipe_filter_coffee_brew_count",
+    4: "recipe_2x_espresso_brew_count",
+    5: "recipe_doppio_plus_brew_count",
+    6: "recipe_americano_brew_count",
     7: "recipe_cappuccino_brew_count",
     8: "recipe_latte_macchiato_brew_count",
+    9: "recipe_caffe_latte_brew_count",
+    10: "recipe_flat_white_brew_count",
+    11: "recipe_espresso_macchiato_brew_count",
+    12: "recipe_hot_milk_brew_count",
+    13: "recipe_cappuccino_doppio_brew_count",
+    15: "recipe_cappuccino_mix_brew_count",
+    16: "recipe_hot_water_brew_count",
+    20: "recipe_espresso_lungo_brew_count",
+    22: "recipe_tea_brew_count",
+    23: "recipe_coffee_pot_brew_count",
+    24: "recipe_cortado_brew_count",
+    27: "recipe_brew_over_ice_brew_count",
+    28: "recipe_verlaengerter_brew_count",
     29: "recipe_cafe_con_leche_brew_count",
+    30: "recipe_cafe_au_lait_brew_count",
+    31: "recipe_galao_brew_count",
     32: "recipe_mild_filter_brew_count",
     33: "recipe_caffe_crema_brew_count",
+    34: "recipe_red_eye_brew_count",
     35: "recipe_black_eye_brew_count",
+    36: "recipe_espresso_intenso_brew_count",
+    37: "recipe_ristretto_napoletano_brew_count",
+    38: "recipe_babyccino_brew_count",
+    39: "recipe_milchkaffee_brew_count",
+    40: "recipe_koffie_verkeerd_brew_count",
+    50: "recipe_iced_americano_brew_count",
+    51: "recipe_iced_cappuccino_brew_count",
     52: "recipe_iced_latte_macchiato_brew_count",
+    53: "recipe_iced_cappuccino_mix_brew_count",
+    54: "recipe_iced_flat_white_brew_count",
+    55: "recipe_iced_cold_milk_brew_count",
+    56: "recipe_iced_caffe_latte_brew_count",
+    57: "recipe_over_ice_espresso_brew_count",
+    80: "recipe_mug_americano_brew_count",
+    81: "recipe_mug_cappuccino_brew_count",
+    82: "recipe_mug_latte_macchiato_brew_count",
+    83: "recipe_mug_caffe_latte_brew_count",
+    84: "recipe_mug_cappuccino_mix_brew_count",
+    85: "recipe_mug_flat_white_brew_count",
+    86: "recipe_mug_hot_milk_brew_count",
+    87: "recipe_mug_coffee_brew_count",
+    100: "recipe_mug_iced_brew_over_ice_brew_count",
+    101: "recipe_mug_iced_americano_brew_count",
+    102: "recipe_mug_iced_cappuccino_brew_count",
+    103: "recipe_mug_iced_latte_macchiato_brew_count",
+    104: "recipe_mug_iced_caffe_latte_brew_count",
+    105: "recipe_mug_iced_cappuccino_mix_brew_count",
+    106: "recipe_mug_iced_flat_white_brew_count",
+    107: "recipe_mug_iced_cold_milk_brew_count",
+    120: "recipe_cold_brew_coffee_brew_count",
+    121: "recipe_cold_brew_coffee_essence_brew_count",
+    122: "recipe_cold_brew_coffee_pot_brew_count",
+    123: "recipe_cold_brew_latte_brew_count",
+    124: "recipe_cold_brew_cappuccino_brew_count",
+    140: "recipe_cold_brew_mug_brew_count",
+    141: "recipe_cold_brew_latte_mug_brew_count",
+    142: "recipe_cold_brew_cappuccino_mug_brew_count",
 }
 
 
@@ -37,6 +171,34 @@ class BrewingStatistics:
     time_of_day: dict[str, int] = field(default_factory=dict)
     recipes: dict[int, int] = field(default_factory=dict)
     clusters: dict[str, int] = field(default_factory=dict)
+    extra_shot: int | None = None
+    aroma: dict[str, int] = field(default_factory=dict)
+    length: dict[str, int] = field(default_factory=dict)
+    coffee_moments: dict[str, int] = field(default_factory=dict)
+    all_clusters: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class DrinkVisibility:
+    """Parsed read-only drink slot visibility flags from `DrinkVisibility`."""
+
+    flags: dict[int, bool] = field(default_factory=dict)
+
+    @property
+    def visible_ids(self) -> list[int]:
+        return [rid for rid, vis in self.flags.items() if vis]
+
+    @property
+    def hidden_ids(self) -> list[int]:
+        return [rid for rid, vis in self.flags.items() if not vis]
+
+    @property
+    def visible_count(self) -> int:
+        return sum(1 for vis in self.flags.values() if vis)
+
+    @property
+    def total_count(self) -> int:
+        return len(self.flags)
 
 
 def _nonnegative_ints(source: Any, mapping: dict[str, str]) -> dict[str, int]:
@@ -48,6 +210,16 @@ def _nonnegative_ints(source: Any, mapping: dict[str, str]) -> dict[str, int]:
         if type(val) is int and val >= 0:
             result[dst_key] = val
     return result
+
+
+def _all_nonnegative_ints(source: Any) -> dict[str, int]:
+    if not isinstance(source, dict):
+        return {}
+    return {
+        str(k): v
+        for k, v in source.items()
+        if isinstance(k, str) and type(v) is int and v >= 0
+    }
 
 
 def _parse_rows(rows: Any, key_field: str) -> dict[int | str, int]:
@@ -84,16 +256,47 @@ def parse_brewing_statistics(reported: Any) -> BrewingStatistics:
         for recipe_id, count in _parse_rows(reported.get("Recipes"), "ID").items()
         if type(recipe_id) is int and 0 <= recipe_id <= _MAX_RECIPE_ID
     }
-    clusters = _nonnegative_ints(
-        _parse_rows(reported.get("Clusters"), "Name"),
-        BREWING_CLUSTER_KEYS,
-    )
+    raw_clusters = {
+        str(k): v
+        for k, v in _parse_rows(reported.get("Clusters"), "Name").items()
+        if isinstance(k, str)
+    }
+    clusters = _nonnegative_ints(raw_clusters, BREWING_CLUSTER_KEYS)
+    extra_shot_raw = reported.get("ExtraShot")
+    extra_shot = extra_shot_raw if type(extra_shot_raw) is int and extra_shot_raw >= 0 else None
+
     return BrewingStatistics(
         counters=counters,
         time_of_day=time_of_day,
         recipes=recipes,
         clusters=clusters,
+        extra_shot=extra_shot,
+        aroma=_all_nonnegative_ints(reported.get("Aroma")),
+        length=_all_nonnegative_ints(reported.get("Length")),
+        coffee_moments=_all_nonnegative_ints(reported.get("CoffeeMoments")),
+        all_clusters=raw_clusters,
     )
+
+
+def parse_drink_visibility(reported: Any) -> DrinkVisibility:
+    """Parse `state.reported` of `DrinkVisibility` (`{\"id_1\": 1, ...}`)."""
+    if not isinstance(reported, dict):
+        return DrinkVisibility()
+    parsed: dict[int, bool] = {}
+    for key, val in reported.items():
+        if not isinstance(key, str):
+            continue
+        match = _DRINK_VISIBILITY_RE.fullmatch(key)
+        if not match:
+            continue
+        recipe_id = int(match.group(1))
+        if not (0 <= recipe_id <= _MAX_RECIPE_ID):
+            continue
+        if isinstance(val, bool):
+            parsed[recipe_id] = val
+        elif type(val) is int and val in (0, 1):
+            parsed[recipe_id] = bool(val)
+    return DrinkVisibility(flags=dict(sorted(parsed.items())))
 
 
 def normalize_model_code(value: object) -> str:
@@ -107,4 +310,11 @@ def recipe_translation_key(model: object, recipe_id: int) -> str | None:
     """Return a known translation key for (model, recipe_id), if mapped."""
     if normalize_model_code(model) in ELETTA_ULTRA_MODELS:
         return ELETTA_ULTRA_RECIPE_KEYS.get(recipe_id)
+    return None
+
+
+def recipe_display_name(model: object, recipe_id: int) -> str | None:
+    """Return canonical drink name for (model, recipe_id), if mapped."""
+    if normalize_model_code(model) in ELETTA_ULTRA_MODELS:
+        return ELETTA_ULTRA_DRINK_NAMES.get(recipe_id)
     return None

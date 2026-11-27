@@ -1,4 +1,4 @@
-"""Tests for BrewingStatisticsTotals parsing and Eletta Ultra recipe mapping."""
+"""Tests for BrewingStatisticsTotals and DrinkVisibility parsing and Eletta Ultra drink mapping."""
 
 from __future__ import annotations
 
@@ -16,8 +16,10 @@ class TestStatistics(unittest.TestCase):
             "Brew": 142,
             "Stopped": 5,
             "InError": 1,
+            "ExtraShot": 2,
             "TimeOfDay": {"Time6_8": 40, "Time9_11": 55, "Unknown": 9},
             "Recipes": [
+                {"ID": 1, "Brew": 76},
                 {"ID": 3, "Brew": 12},
                 {"ID": 7, "Brew": 30},
                 {"ID": 999, "Brew": 4},
@@ -27,16 +29,50 @@ class TestStatistics(unittest.TestCase):
             "Clusters": [
                 {"Name": "HOT", "Brew": 130},
                 {"Name": "COLD", "Brew": 12},
+                {"Name": "COFFEE", "Brew": 140},
             ],
+            "Aroma": {"Default": 100, "Soul": 20, "Invalid": "x"},
+            "Length": {"Small": 50, "NoLength": 80},
+            "CoffeeMoments": {"Work_Morning": 60, "Holiday_Morning": 30},
         }
 
         parsed = stats_mod.parse_brewing_statistics(reported)
         self.assertEqual(parsed.counters, {"brew_count": 142, "stopped_brew_count": 5, "brewing_error_count": 1})
         self.assertEqual(parsed.time_of_day, {"Time6_8": 40, "Time9_11": 55})
-        self.assertEqual(parsed.recipes, {3: 12, 7: 30, 999: 4})
+        self.assertEqual(parsed.recipes, {1: 76, 3: 12, 7: 30, 999: 4})
         self.assertEqual(parsed.clusters, {"hot_brew_count": 130, "cold_brew_count": 12})
+        self.assertEqual(parsed.all_clusters, {"HOT": 130, "COLD": 12, "COFFEE": 140})
+        self.assertEqual(parsed.extra_shot, 2)
+        self.assertEqual(parsed.aroma, {"Default": 100, "Soul": 20})
+        self.assertEqual(parsed.length, {"Small": 50, "NoLength": 80})
+        self.assertEqual(parsed.coffee_moments, {"Work_Morning": 60, "Holiday_Morning": 30})
 
-    def test_eletta_ultra_recipe_mapping(self) -> None:
+    def test_parse_drink_visibility(self) -> None:
+        vis = stats_mod.parse_drink_visibility(
+            {
+                "id_33": 1,
+                "id_1": 1,
+                "id_87": 0,
+                "id_230": False,
+                "id_231": True,
+                "ignored_key": 1,
+                "id_bad": 1,
+                "id_99": 2,
+            }
+        )
+        self.assertEqual(vis.flags, {1: True, 33: True, 87: False, 230: False, 231: True})
+        self.assertEqual(vis.visible_ids, [1, 33, 231])
+        self.assertEqual(vis.hidden_ids, [87, 230])
+        self.assertEqual(vis.visible_count, 3)
+        self.assertEqual(vis.total_count, 5)
+
+    def test_eletta_ultra_recipe_mapping_and_names(self) -> None:
+        self.assertEqual(len(stats_mod.ELETTA_ULTRA_RECIPE_KEYS), 64)
+        self.assertEqual(len(stats_mod.ELETTA_ULTRA_DRINK_NAMES), 70)
+        self.assertEqual(
+            stats_mod.recipe_translation_key("ECAM47080", 1),
+            "recipe_espresso_brew_count",
+        )
         self.assertEqual(
             stats_mod.recipe_translation_key("ECAM47080", 3),
             "recipe_filter_coffee_brew_count",
@@ -45,5 +81,7 @@ class TestStatistics(unittest.TestCase):
             stats_mod.recipe_translation_key("ECAM472.85.MB", 7),
             "recipe_cappuccino_brew_count",
         )
+        self.assertEqual(stats_mod.recipe_display_name("ECAM47080", 120), "Cold Brew Coffee")
+        self.assertEqual(stats_mod.recipe_display_name("ECAM47080", 230), "Custom 1")
         self.assertIsNone(stats_mod.recipe_translation_key("ECAM47080", 999))
         self.assertIsNone(stats_mod.recipe_translation_key("ECAM63070", 3))

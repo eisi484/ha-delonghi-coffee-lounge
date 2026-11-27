@@ -87,10 +87,11 @@ Custom integration for Home Assistant providing real-time AWS IoT Core shadow te
 | `model` | Text *(Diagnostic)* | Cloud device metadata / `MachineCapabilities` |
 
 When **Enable brewing statistics** is active on supported machines (including `ECAM47080`), the integration also exposes:
-- Totals: `brew_count`, `stopped_brew_count`, `brewing_error_count`
+- Totals: `brew_count` (with `extra_shot`, `aroma`, `length`, `coffee_moments`, and `clusters` attributes), `stopped_brew_count`, `brewing_error_count`
 - Temperature clusters: `hot_brew_count`, `cold_brew_count`
 - Time-of-day distribution: `brewing_hours` *(Diagnostic, with 3h buckets in attributes)*
-- Per-recipe counters (disabled by default): named recipes for `ECAM47080` + generic `recipe_<id>` fallback for additional recipe IDs
+- Per-recipe counters (disabled by default): all 64 named Eletta Ultra (`ECAM47080`) recipes + generic `recipe_<id>` fallback for additional IDs, each enriched with `drink_name` and `visible` attributes
+- Drink catalog visibility: `visible_drinks` *(Diagnostic, with `visible_drinks` and `hidden_drinks` ID/name maps from the `DrinkVisibility` shadow)*
 
 ---
 
