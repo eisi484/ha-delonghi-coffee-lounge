@@ -295,6 +295,9 @@
       }
     },
     "switch": {
+      "power": {
+        "name": "Ein / Aus"
+      },
       "sound_enable": {
         "name": "Tasten- & Hinweistöne"
       },

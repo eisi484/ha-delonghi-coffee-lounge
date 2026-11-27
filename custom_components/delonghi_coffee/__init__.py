@@ -26,12 +26,15 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
 from .api import DeLonghiAPI, DeLonghiApiError, DeLonghiAuthError, extract_owned_devices
 from .ble_pairing import DeLonghiBleProvisioner, async_aws_confirm_pairing
 from .const import (
+    COMMAND_EXPIRY_SECONDS,
+    COMMAND_RESPONSE_TIMEOUT_SECONDS,
     CONF_ENABLE_STATISTICS,
     CONF_JWT,
     CONF_MACHINE_NAME,
@@ -60,6 +63,20 @@ from .const import (
     SHADOW_UPDATE_SUFFIX,
     SIGNAL_UPDATE,
     STATISTICS_REFRESH_SECONDS,
+    TURN_OFF,
+    TURN_ON,
+)
+from .lan import (
+    LanAuthRejectedError,
+    LanCommandRejectedError,
+    LanConnectionError,
+    LanProtocolError,
+    LanUncertainOutcomeError,
+    async_send_lan_machine_ui,
+    build_machine_ui_frame,
+    generate_request_id,
+    parse_machine_ui_response,
+    validate_lan_host,
 )
 from .redact import get_logger, mask_serial
 from .statistics import parse_brewing_statistics
@@ -86,12 +103,14 @@ class DeLonghiMqttClient:
         api: DeLonghiAPI,
         machine_name: str,
         *,
+        serial_number: str | None = None,
         enable_statistics: bool = DEFAULT_ENABLE_STATISTICS,
         on_auth_failed: Any = None,
     ) -> None:
         self.hass = hass
         self.api = api
         self.machine_name = machine_name
+        self.serial_number = serial_number
         self.enable_statistics = enable_statistics
         self._on_auth_failed = on_auth_failed
 
@@ -109,6 +128,10 @@ class DeLonghiMqttClient:
         self._reconnect_scheduled = False
         self._connected_at: float = 0.0
         self._force_refresh_next = False
+        self._power_lock = asyncio.Lock()
+        self._preferred_lan_auth: str | None = None
+        self._command_waiter_lock = threading.Lock()
+        self._command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
 
     def _ensure_crt_resources(self, io_mod: Any) -> tuple[Any, Any, Any, Any]:
         if self._crt_resources is None:
@@ -298,6 +321,7 @@ class DeLonghiMqttClient:
             f"{base}/{SHADOW_MACHINE_CAPABILITIES}/update/accepted",
             f"{base}/{SHADOW_MACHINE_SETTINGS}/get/accepted",
             f"{base}/{SHADOW_MACHINE_SETTINGS}/update/accepted",
+            f"{self.machine_name}/commands/response",
         ]
 
         sub_future = self._client.subscribe(
@@ -428,6 +452,18 @@ class DeLonghiMqttClient:
         if not isinstance(payload, dict):
             return
 
+        if topic == f"{self.machine_name}/commands/response":
+            req_id = payload.get("RequestId")
+            if isinstance(req_id, str):
+                with self._command_waiter_lock:
+                    waiter = self._command_waiters.get(req_id)
+                    if waiter is not None:
+                        ev, result_box = waiter
+                        result_box.clear()
+                        result_box.update(payload)
+                        ev.set()
+            return
+
         if f"/{SHADOW_BREWING_STATISTICS}/get/rejected" in topic:
             if self.statistics_supported is not False:
                 _LOGGER.debug(
@@ -483,6 +519,157 @@ class DeLonghiMqttClient:
             _LOGGER.debug("De'Longhi settings published: %s", editable_patch)
         except Exception:  # noqa: BLE001
             _LOGGER.exception("De'Longhi: failed to publish settings")
+
+    def send_cloud_machine_ui(self, turn_on_off: int, request_id: str) -> dict[str, Any]:
+        """Publish one MachineUI command via AWS IoT MQTT5 (15s expiry) and await reply."""
+        from awscrt import mqtt5
+
+        if self._client is None or not self.connected:
+            raise RuntimeError("De'Longhi MQTT is disconnected")
+
+        topic = f"{self.machine_name}/commands/request"
+        payload = build_machine_ui_frame(
+            turn_on_off=turn_on_off,
+            request_id=request_id,
+        ).encode("utf-8")
+
+        done = threading.Event()
+        result_box: dict[str, Any] = {}
+        with self._command_waiter_lock:
+            self._command_waiters[request_id] = (done, result_box)
+
+        try:
+            self._client.publish(
+                mqtt5.PublishPacket(
+                    topic=topic,
+                    payload=payload,
+                    qos=mqtt5.QoS.AT_LEAST_ONCE,
+                    retain=False,
+                    message_expiry_interval_sec=COMMAND_EXPIRY_SECONDS,
+                )
+            ).result(timeout=5)
+        except Exception as err:
+            with self._command_waiter_lock:
+                self._command_waiters.pop(request_id, None)
+            raise RuntimeError(f"Failed to send cloud MachineUI command: {err}") from err
+
+        try:
+            if not done.wait(timeout=COMMAND_RESPONSE_TIMEOUT_SECONDS):
+                raise LanUncertainOutcomeError(
+                    "Cloud power command sent, but MachineUIResponse timed out; check appliance before retrying."
+                )
+            parse_machine_ui_response(
+                result_box,
+                expected_request_id=request_id,
+                expected_turn_on_off=turn_on_off,
+            )
+            return dict(result_box)
+        finally:
+            with self._command_waiter_lock:
+                self._command_waiters.pop(request_id, None)
+
+    async def _try_lan_machine_ui(self, *, lan_ip: str, turn_on_off: int, request_id: str) -> bool:
+        """Attempt one LAN2LAN MachineUI command; returns False if fallback to cloud is safe."""
+        if not self.serial_number:
+            return False
+        session = async_get_clientsession(self.hass)
+        jwt = await self.hass.async_add_executor_job(self.api.get_fresh_token)
+        try:
+            used_auth = await async_send_lan_machine_ui(
+                session,
+                host=lan_ip,
+                serial_number=self.serial_number,
+                jwt=jwt,
+                turn_on_off=turn_on_off,
+                request_id=request_id,
+                preferred_auth=self._preferred_lan_auth,
+            )
+            self._preferred_lan_auth = used_auth
+            return True
+        except LanAuthRejectedError:
+            _LOGGER.debug("LAN2LAN rejected token; refreshing Gigya JWT and retrying handshake once")
+            fresh_jwt = await self.hass.async_add_executor_job(
+                lambda: self.api.get_fresh_token(force_refresh=True)
+            )
+            try:
+                used_auth = await async_send_lan_machine_ui(
+                    session,
+                    host=lan_ip,
+                    serial_number=self.serial_number,
+                    jwt=fresh_jwt,
+                    turn_on_off=turn_on_off,
+                    request_id=request_id,
+                    preferred_auth=self._preferred_lan_auth,
+                )
+                self._preferred_lan_auth = used_auth
+                return True
+            except LanConnectionError as err:
+                _LOGGER.debug("LAN2LAN unavailable after JWT refresh (%s); falling back to cloud MQTT", err)
+                return False
+        except LanConnectionError as err:
+            _LOGGER.debug("LAN2LAN unreachable (%s); falling back to cloud MQTT", err)
+            return False
+
+    async def async_set_power(self, *, turn_on: bool) -> str:
+        """Explicitly power machine ON (2) or OFF (1): prefer local LAN2LAN, fallback cloud MQTT."""
+        async with self._power_lock:
+            status_doc = self.data.get("status", {})
+            status_val = status_doc.get("Status")
+            if isinstance(status_val, str) and status_val.casefold() in {
+                "busy",
+                "initialization",
+                "descaling",
+                "rinsing",
+                "brewing",
+            }:
+                raise HomeAssistantError(
+                    f"Cannot switch power while machine status is {status_val}."
+                )
+
+            if turn_on:
+                disable_turn_on = (
+                    self.data.get("settings", {})
+                    .get("Editable", {})
+                    .get("UserConf", {})
+                    .get("DisableTurnON")
+                )
+                if disable_turn_on is True:
+                    raise HomeAssistantError(
+                        "Remote power-on is disabled in machine settings (DisableTurnON)."
+                    )
+
+            turn_on_off = TURN_ON if turn_on else TURN_OFF
+            request_id = generate_request_id()
+            lan_ip = status_doc.get("LanIpAddress")
+
+            if isinstance(lan_ip, str) and lan_ip:
+                try:
+                    validate_lan_host(lan_ip)
+                except LanProtocolError as err:
+                    _LOGGER.debug("Ignoring unsafe/non-local LanIpAddress (%s)", err)
+                else:
+                    try:
+                        if await self._try_lan_machine_ui(
+                            lan_ip=lan_ip,
+                            turn_on_off=turn_on_off,
+                            request_id=request_id,
+                        ):
+                            _LOGGER.debug("MachineUI TurnOnOff=%d succeeded via LAN2LAN", turn_on_off)
+                            return "lan"
+                    except (LanCommandRejectedError, LanUncertainOutcomeError) as err:
+                        raise HomeAssistantError(str(err)) from err
+
+            try:
+                await self.hass.async_add_executor_job(
+                    self.send_cloud_machine_ui,
+                    turn_on_off,
+                    request_id,
+                )
+            except (LanCommandRejectedError, LanUncertainOutcomeError, RuntimeError) as err:
+                raise HomeAssistantError(str(err)) from err
+
+            _LOGGER.debug("MachineUI TurnOnOff=%d succeeded via AWS cloud MQTT", turn_on_off)
+            return "cloud"
 
     @callback
     def _schedule_reconnect_on_loop(self, delay_override: int | None = None) -> None:
@@ -707,6 +894,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass,
         api,
         machine_name,
+        serial_number=device_info.get("serialNumber") or entry.data.get(CONF_SERIAL_NUMBER),
         enable_statistics=enable_stats,
         on_auth_failed=_on_auth_failed,
     )

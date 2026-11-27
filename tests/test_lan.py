@@ -1,0 +1,216 @@
+"""Tests for LAN2LAN protocol framing, validation, and MachineUI control."""
+
+from __future__ import annotations
+
+import asyncio
+from enum import IntEnum
+import json
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+from _loader import load_module
+
+const = load_module("const")
+load_module("redact")
+lan = load_module("lan")
+
+
+class _FakeWSMsgType(IntEnum):
+    TEXT = 1
+    BINARY = 2
+    CLOSE = 8
+    CLOSED = 257
+    CLOSING = 258
+
+
+class _FakeMsg:
+    def __init__(self, msg_type: _FakeWSMsgType, data: str | bytes = "") -> None:
+        self.type = msg_type
+        self.data = data
+
+
+class _FakeWS:
+    def __init__(self, incoming: list[_FakeMsg], *, raise_on_recv: Exception | None = None) -> None:
+        self._incoming = list(incoming)
+        self._raise_on_recv = raise_on_recv
+        self.sent: list[str] = []
+        self.closed = False
+
+    async def send_str(self, data: str) -> None:
+        self.sent.append(data)
+
+    async def receive(self) -> _FakeMsg:
+        if self._incoming:
+            return self._incoming.pop(0)
+        if self._raise_on_recv is not None:
+            raise self._raise_on_recv
+        return _FakeMsg(_FakeWSMsgType.CLOSED)
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class _FakeSession:
+    def __init__(self, sockets: list[_FakeWS]) -> None:
+        self._sockets = list(sockets)
+        self.connect_calls: list[dict] = []
+
+    async def ws_connect(self, url: str, **kwargs) -> _FakeWS:
+        self.connect_calls.append({"url": url, **kwargs})
+        return self._sockets.pop(0)
+
+
+def _fake_aiohttp_module() -> types.ModuleType:
+    mod = types.ModuleType("aiohttp")
+    mod.WSMsgType = _FakeWSMsgType
+
+    class ClientError(Exception):
+        pass
+
+    class ClientWSTimeout:
+        def __init__(self, ws_close: float = 10.0) -> None:
+            self.ws_close = ws_close
+
+    mod.ClientError = ClientError
+    mod.ClientWSTimeout = ClientWSTimeout
+    return mod
+
+
+class TestLanProtocol(unittest.TestCase):
+    def test_validate_lan_host_allows_private_ips(self) -> None:
+        self.assertEqual(lan.validate_lan_host(" 192.168.178.91 "), "192.168.178.91")
+        self.assertEqual(lan.validate_lan_host("10.0.0.12"), "10.0.0.12")
+        self.assertEqual(lan.validate_lan_host("[fd00::1]"), "fd00::1")
+        self.assertEqual(lan.build_lan_ws_url("fd00::1"), "wss://[fd00::1]:443/ws/lan2lan")
+
+    def test_validate_lan_host_rejects_public_loopback_and_hostnames(self) -> None:
+        for bad in ("", "coffee.local", "8.8.8.8", "127.0.0.1", "224.0.0.1", "192.168.1.1\n"):
+            with self.assertRaises(lan.LanProtocolError):
+                lan.validate_lan_host(bad)
+
+    def test_build_machine_ui_frame_lan_and_cloud(self) -> None:
+        lan_body = json.loads(
+            lan.build_machine_ui_frame(
+                turn_on_off=const.TURN_OFF,
+                request_id="off01",
+                connection_id=3,
+            )
+        )
+        self.assertEqual(
+            lan_body,
+            {
+                "AppId": "MCL",
+                "Message": "MachineUI",
+                "TurnOnOff": 1,
+                "RequestId": "off01",
+                "ConnectionId": 3,
+            },
+        )
+
+        cloud_body = json.loads(
+            lan.build_machine_ui_frame(
+                turn_on_off=const.TURN_ON,
+                request_id="on001",
+            )
+        )
+        self.assertEqual(
+            cloud_body,
+            {
+                "AppId": "MCL",
+                "Message": "MachineUI",
+                "TurnOnOff": 2,
+                "RequestId": "on001",
+            },
+        )
+
+    def test_build_machine_ui_frame_rejects_invalid_inputs(self) -> None:
+        for bad_mode in (0, 3, True, "2"):
+            with self.assertRaises(lan.LanProtocolError):
+                lan.build_machine_ui_frame(turn_on_off=bad_mode, request_id="abc")  # type: ignore[arg-type]
+        for bad_id in ("", 123, None):
+            with self.assertRaises(lan.LanProtocolError):
+                lan.build_machine_ui_frame(turn_on_off=const.TURN_ON, request_id=bad_id)  # type: ignore[arg-type]
+
+    def test_parse_auth_and_machine_ui_responses(self) -> None:
+        self.assertEqual(lan.parse_auth_response({"Message": "auth", "Response": "OK", "ConnectionId": 2}), 2)
+        with self.assertRaises(lan.LanAuthRejectedError):
+            lan.parse_auth_response({"Message": "AUTH", "Response": "UNAUTHORIZED"})
+        with self.assertRaises(lan.LanProtocolError):
+            lan.parse_auth_response({"Message": "auth", "Response": "OK"})
+
+        self.assertFalse(lan.parse_machine_ui_response({"Message": "Other"}, expected_request_id="on001"))
+        self.assertFalse(
+            lan.parse_machine_ui_response(
+                {"Message": "MachineUIResponse", "RequestId": "other", "Response": "OK"},
+                expected_request_id="on001",
+            )
+        )
+        self.assertTrue(
+            lan.parse_machine_ui_response(
+                {"Message": "MachineUIResponse", "RequestId": "on001", "TurnOnOff": 2, "Response": "OK"},
+                expected_request_id="on001",
+                expected_turn_on_off=2,
+            )
+        )
+        with self.assertRaises(lan.LanCommandRejectedError):
+            lan.parse_machine_ui_response(
+                {"Message": "MachineUIResponse", "RequestId": "on001", "Response": "KO", "ErrorDescription": "Busy"},
+                expected_request_id="on001",
+            )
+
+    def test_async_send_lan_machine_ui_auth_fallback_and_uncertain_outcome(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+
+        async def _scenario_fallback() -> None:
+            ws_reject_lower = _FakeWS(
+                [_FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "UNAUTHORIZED"}))]
+            )
+            ws_accept_upper = _FakeWS(
+                [
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "AUTH", "Response": "OK", "ConnectionId": 4})),
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "Notice"})),
+                    _FakeMsg(
+                        _FakeWSMsgType.TEXT,
+                        json.dumps({"Message": "MachineUIResponse", "RequestId": "req1", "TurnOnOff": 2, "Response": "OK"}),
+                    ),
+                ]
+            )
+            session = _FakeSession([ws_reject_lower, ws_accept_upper])
+            used_auth = await lan.async_send_lan_machine_ui(
+                session,
+                host="192.168.178.91",
+                serial_number="250242ZZ26060850307",
+                jwt="jwt-token",
+                turn_on_off=const.TURN_ON,
+                request_id="req1",
+            )
+            self.assertEqual(used_auth, "AUTH")
+            self.assertIsNone(session.connect_calls[0]["heartbeat"])
+            self.assertEqual(json.loads(ws_reject_lower.sent[0])["Message"], "auth")
+            self.assertEqual(json.loads(ws_accept_upper.sent[0])["Message"], "AUTH")
+            self.assertEqual(json.loads(ws_accept_upper.sent[1])["ConnectionId"], 4)
+            self.assertTrue(ws_reject_lower.closed and ws_accept_upper.closed)
+
+        async def _scenario_uncertain_post_send() -> None:
+            ws = _FakeWS(
+                [
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 1})),
+                    _FakeMsg(_FakeWSMsgType.CLOSE),
+                ]
+            )
+            session = _FakeSession([ws])
+            with self.assertRaises(lan.LanUncertainOutcomeError):
+                await lan.async_send_lan_machine_ui(
+                    session,
+                    host="192.168.178.91",
+                    serial_number="250242ZZ26060850307",
+                    jwt="jwt-token",
+                    turn_on_off=const.TURN_OFF,
+                    request_id="off01",
+                )
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario_fallback())
+            asyncio.run(_scenario_uncertain_post_send())

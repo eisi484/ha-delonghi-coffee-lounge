@@ -73,6 +73,13 @@ SHADOW_BEAN_SYSTEMS: Final = "BeanSystems"
 SHADOW_SCHEDULES: Final = "Schedules"
 SHADOW_UPDATE_SUFFIX: Final = "update"
 
+# Active machine commands (MachineUI over local /ws/lan2lan + AWS IoT MQTT)
+COMMAND_APP_ID: Final = "MCL"
+COMMAND_EXPIRY_SECONDS: Final = 15
+COMMAND_RESPONSE_TIMEOUT_SECONDS: Final = 10
+TURN_OFF: Final = 1
+TURN_ON: Final = 2
+
 # Brewing statistics keys & time-of-day buckets
 BREWING_STATISTICS_KEYS: Final[dict[str, str]] = {
     "Brew": "brew_count",
