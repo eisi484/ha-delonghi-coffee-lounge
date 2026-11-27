@@ -74,14 +74,18 @@ Both explicit power states were verified end-to-end on the `ECAM47080`:
     - `$aws/things/<thing>/shadow/name/MachineCapabilities/...`
     - `$aws/things/<thing>/shadow/name/MachineSettings/...` (`get/accepted`, `get/rejected`, `update/accepted`, `update/rejected`, `update/documents`, `update/delta`)
     - `$aws/things/<thing>/shadow/name/BrewingStatisticsTotals/get/{accepted,rejected}`
+    - `$aws/things/<thing>/shadow/name/DrinkVisibility/get/{accepted,rejected}` (confirmed live on `ECAM47080`: returns active/hidden recipe ID map `{"id_1": 1, ..., "id_235": 0}`)
     - `<thing>/commands/response`
+  - **Absent (`404 No shadow exists`) on `ECAM47080`:**
+    - `BeanAdaptSystem`, `BrewingStatisticsUser`, `Schedules`, `BeanSystems`
   - **Denied (`0x87`):**
     - `<thing>/commands/request` (write-only for clients; cannot eavesdrop)
     - Wildcards `$aws/things/<thing>/#`, `<thing>/commands/#`, `$aws/things/<thing>/shadow/name/MachineStatus/#`
-- **Why writable `MachineSettings` switches/selects snapped back (removed in `v1.2.0`):**
+- **Why writable `MachineSettings` switches/selects snapped back (removed in `v1.2.0`) & why `Edit*` settings commands are unsupported on `ECAM47080`:**
   - Inspecting the live `MachineSettings` shadow (`version: 3103`) confirmed `"state"` contains **only `"reported"`** — no `"desired"` or `"delta"` section at all, even after HA UI toggles.
   - Publishing an idempotent no-op `{"state":{"desired":{"Editable":{"CoffeeTemp":1}}}}` to `$aws/things/<thing>/shadow/name/MachineSettings/update` while subscribed (`0x00`) to `update/accepted`, `update/rejected`, and `update/documents` produced **no shadow update reply**.
-  - On Daedalus machines, `MachineSettings` is a **read-only reported shadow** for HA/clients, whereas writable settings in the earlier integration expected AWS IoT `state.desired` writes to work. All settings remain available read-only via `sensor` and `binary_sensor`.
+  - Static analysis of `My Coffee Lounge 1.5.0` (`libapp.so`) surfaced `EditCoffeeTemperature`, `EditWaterHardness`, `EditAutoOff`, and `SetProfile`, which apply to newer/other De'Longhi models. Live no-op testing on `ECAM47080` returned **`"Response": "NOT IMPLEMENTED"`** on `/ws/lan2lan` and **`"Response": "notImplemented"`** on AWS IoT `commands/request` for all four, matching the fact that the official app itself does not expose writable machine settings for the `ECAM47080`.
+  - All `MachineSettings` fields therefore remain strictly read-only via `sensor` and `binary_sensor`.
 
 ---
 
@@ -92,7 +96,33 @@ Both explicit power states were verified end-to-end on the `ECAM47080`:
 
 ---
 
-## 6. Future Work (Unverified)
+## 6. Future Work (`My Coffee Lounge 1.5.0` `libapp.so` Findings — Unverified Live)
 
-- **`BeverageRequest` (remote brewing / stop flags):** App analysis in `delonghi-ha` documents `RecipeId`, `ProfileId`, `Custom`, `Save`, `StopStep`, `StopBrew` over `/ws/lan2lan` or `<thing>/commands/request`, which has not yet been tested live against `ECAM47080`.
-- **App settings writes:** Changing settings like cup warmer or temperature likely uses a dedicated command frame or REST call rather than `MachineSettings/update`; still uncaptured.
+Static string inspection of `com.delonghigroup.daedalus` v1.5.0 (build 318) `libapp.so` recovered additional candidate protocol structures (not yet tested live against `ECAM47080`):
+
+- **`BeverageRequest` (remote brewing / stop flags):**
+  ```json
+  {
+    "AppId": "MCL",
+    "Message": "BeverageRequest",
+    "RequestId": "<str>",
+    "RecipeId": 0,
+    "ProfileId": 1,
+    "BeverageId": 0,
+    "beverageParameters": {
+      "size": "size_step_medium",
+      "MilkQty": 0,
+      "WaterQty2": 0,
+      "CoffeeTemperature": 1,
+      "Granulometry": 8
+    },
+    "Custom": false,
+    "Save": false,
+    "StopStep": 0,
+    "StopBrew": false
+  }
+  ```
+  `size` variants found in `libapp.so`: `size_step_small`, `size_step_medium`, `size_step_large`, `size_step_extra_large`. Live capture is still needed to establish valid `RecipeId`/`BeverageId` pairs and step/quantity units on `ECAM47080`.
+- **Other `libapp.so` command strings (untested on `ECAM47080`):** `ServiceRequest`, `ResetRecipeRequest`, `SetCustomRecipe` / `SetCustomRecipeRequest`, `SetProfileRecipe` / `SetProfileRecipeRequest`, `WriteUserProfileRequest` / `DeleteUserProfileRequest`.
+- **Cloud environment note:** Static strings also list fallback EU/US IoT Core hosts and REST API stages (`dlg-qlt`, `dlg-dev`), though `ECAM47080` EU production traffic uses `8q8c9xktb0...` and `a2612mo23mfrw1-ats...`.
+- **Warning against static-only inversions:** Some static notes from `libapp.so` list `TurnOnOff: 1` as ON and `2` as OFF; live `ECAM47080` execution proves **`1 = OFF (Standby)`** and **`2 = ON (Warm-up)`**. Always verify state transitions against live telemetry before shipping new active commands.
