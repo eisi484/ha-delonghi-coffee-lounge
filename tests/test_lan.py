@@ -317,3 +317,122 @@ class TestLanProtocol(unittest.TestCase):
 
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             asyncio.run(_scenario())
+
+    def test_persistent_lan2lan_client_streams_status_and_handles_commands(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+
+        class _StreamingWS:
+            def __init__(self) -> None:
+                self.queue: asyncio.Queue[_FakeMsg] = asyncio.Queue()
+                self.sent: list[str] = []
+                self.closed = False
+
+            async def send_str(self, data: str) -> None:
+                self.sent.append(data)
+
+            async def receive(self) -> _FakeMsg:
+                return await self.queue.get()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        async def _scenario() -> None:
+            ws = _StreamingWS()
+            ws.queue.put_nowait(
+                _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 9}))
+            )
+            session = _FakeSession([ws])  # type: ignore[list-item]
+            statuses: list[dict] = []
+
+            async def _token(_force: bool) -> str:
+                return "jwt-token"
+
+            client = lan.Lan2LanClient(
+                lambda: session,
+                serial_number="000000ZZ00000000001",
+                token_getter=_token,
+                on_status=statuses.append,
+            )
+
+            # Not connected yet -> returns False cleanly for fallback
+            self.assertFalse(
+                await client.async_send_command(
+                    request_id="early",
+                    frame_builder=lambda cid: lan.build_machine_ui_frame(turn_on_off=2, request_id="early", connection_id=cid),
+                    response_matcher=lambda r: lan.parse_machine_ui_response(r, expected_request_id="early"),
+                )
+            )
+
+            client.update_host("192.168.1.50")
+            for _ in range(20):
+                if client.is_connected:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(client.is_connected)
+
+            # Send command on persistent WS and push StatusService after response too
+            async def _push_replies() -> None:
+                while len(ws.sent) < 2:
+                    await asyncio.sleep(0.005)
+                ws.queue.put_nowait(
+                    _FakeMsg(
+                        _FakeWSMsgType.TEXT,
+                        json.dumps({"Message": "StatusService", "Response": json.dumps({"Status": "Busy", "StepDescr": "Grinding"})}),
+                    )
+                )
+                ws.queue.put_nowait(
+                    _FakeMsg(
+                        _FakeWSMsgType.TEXT,
+                        json.dumps({"Message": "BeverageRequestResponse", "RequestId": "brew9", "Response": "OK"}),
+                    )
+                )
+
+            pusher = asyncio.create_task(_push_replies())
+            ok = await client.async_send_command(
+                request_id="brew9",
+                frame_builder=lambda cid: lan.build_beverage_request_frame(recipe_id=1, request_id="brew9", connection_id=cid),
+                response_matcher=lambda r: lan.parse_beverage_request_response(r, expected_request_id="brew9"),
+            )
+            await pusher
+            self.assertTrue(ok)
+            self.assertEqual(json.loads(ws.sent[1])["ConnectionId"], 9)
+
+            # Post-command StatusService continues streaming without reconnecting
+            ws.queue.put_nowait(
+                _FakeMsg(
+                    _FakeWSMsgType.TEXT,
+                    json.dumps({"Message": "StatusService", "Response": json.dumps({"Status": "Idle", "StepDescr": "Unknown"})}),
+                )
+            )
+            for _ in range(20):
+                if len(statuses) >= 2:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(
+                statuses,
+                [
+                    {"Status": "Busy", "StepDescr": "Grinding"},
+                    {"Status": "Idle", "StepDescr": "Unknown"},
+                ],
+            )
+
+            # Socket close during in-flight command raises LanUncertainOutcomeError
+            async def _drop_ws() -> None:
+                while len(ws.sent) < 3:
+                    await asyncio.sleep(0.005)
+                ws.queue.put_nowait(_FakeMsg(_FakeWSMsgType.CLOSE))
+
+            dropper = asyncio.create_task(_drop_ws())
+            with self.assertRaises(lan.LanUncertainOutcomeError):
+                await client.async_send_command(
+                    request_id="drop1",
+                    frame_builder=lambda cid: lan.build_machine_ui_frame(turn_on_off=1, request_id="drop1", connection_id=cid),
+                    response_matcher=lambda r: lan.parse_machine_ui_response(r, expected_request_id="drop1"),
+                )
+            await dropper
+
+            await client.async_stop()
+            self.assertTrue(ws.closed)
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())

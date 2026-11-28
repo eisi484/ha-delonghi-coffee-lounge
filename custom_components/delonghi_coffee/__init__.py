@@ -70,6 +70,7 @@ from .const import (
     TURN_ON,
 )
 from .lan import (
+    Lan2LanClient,
     LanAuthRejectedError,
     LanCommandRejectedError,
     LanConnectionError,
@@ -145,6 +146,12 @@ class DeLonghiMqttClient:
         self._force_refresh_next = False
         self._command_lock = asyncio.Lock()
         self._preferred_lan_auth: str | None = None
+        self._lan_client = Lan2LanClient(
+            lambda: async_get_clientsession(self.hass),
+            serial_number=serial_number,
+            token_getter=self._async_get_lan_token,
+            on_status=self._apply_status_snapshot,
+        )
         self._command_waiter_lock = threading.Lock()
         self._command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
 
@@ -172,13 +179,19 @@ class DeLonghiMqttClient:
             )
             self._schedule_reconnect_on_loop()
 
+    async def _async_get_lan_token(self, force_refresh: bool = False) -> str:
+        return await self.hass.async_add_executor_job(
+            lambda: self.api.get_fresh_token(force_refresh=force_refresh)
+        )
+
     async def async_stop(self) -> None:
-        """Stop reconnects, close the active MQTT client, and release CRT resources."""
+        """Stop reconnects, close the active MQTT & LAN2LAN clients, and release CRT resources."""
         self._stopped = True
         self.connected = False
         if self._reconnect_timer is not None:
             self._reconnect_timer.cancel()
             self._reconnect_timer = None
+        await self._lan_client.async_stop()
         await self.hass.async_add_executor_job(self._stop_client_blocking)
 
     def _stop_client_blocking(self) -> None:
@@ -540,6 +553,11 @@ class DeLonghiMqttClient:
 
         if f"/{SHADOW_MACHINE_STATUS}/" in topic:
             self.data["status"] = reported
+            lan_ip = reported.get("LanIpAddress")
+            self.hass.loop.call_soon_threadsafe(
+                self._lan_client.update_host,
+                lan_ip if isinstance(lan_ip, str) else None,
+            )
         elif f"/{SHADOW_MACHINE_CAPABILITIES}/" in topic:
             self.data["capabilities"] = reported
         elif f"/{SHADOW_MACHINE_SETTINGS}/" in topic:
@@ -558,9 +576,11 @@ class DeLonghiMqttClient:
 
     @callback
     def _apply_status_snapshot(self, reported: dict[str, Any]) -> None:
-        """Apply a live MachineStatus dict pushed over LAN2LAN StatusService."""
+        """Merge a live MachineStatus dict pushed over LAN2LAN StatusService."""
         if isinstance(reported, dict):
-            self.data["status"] = reported
+            merged = dict(self.data.get("status", {}))
+            merged.update(reported)
+            self.data["status"] = merged
             self._dispatch_update()
 
     def _send_cloud_command(
@@ -615,6 +635,7 @@ class DeLonghiMqttClient:
         self,
         *,
         lan_ip: str,
+        request_id: str,
         frame_builder: Any,
         response_matcher: Any,
         action_label: str,
@@ -622,8 +643,20 @@ class DeLonghiMqttClient:
         """Attempt one LAN2LAN command; returns False if fallback to cloud is safe."""
         if not self.serial_number:
             return False
+
+        self._lan_client.update_host(lan_ip)
+        if await self._lan_client.async_send_command(
+            request_id=request_id,
+            frame_builder=frame_builder,
+            response_matcher=response_matcher,
+            action_label=action_label,
+        ):
+            self._preferred_lan_auth = self._lan_client.preferred_auth or self._preferred_lan_auth
+            return True
+
         session = async_get_clientsession(self.hass)
-        jwt = await self.hass.async_add_executor_job(self.api.get_fresh_token)
+        jwt = await self._async_get_lan_token(False)
+        preferred = self._lan_client.preferred_auth or self._preferred_lan_auth
         try:
             used_auth = await async_send_lan_command(
                 session,
@@ -634,15 +667,14 @@ class DeLonghiMqttClient:
                 response_matcher=response_matcher,
                 on_status=self._apply_status_snapshot,
                 action_label=action_label,
-                preferred_auth=self._preferred_lan_auth,
+                preferred_auth=preferred,
             )
             self._preferred_lan_auth = used_auth
+            self._lan_client.preferred_auth = used_auth
             return True
         except LanAuthRejectedError:
             _LOGGER.debug("LAN2LAN rejected token; refreshing Gigya JWT and retrying handshake once")
-            fresh_jwt = await self.hass.async_add_executor_job(
-                lambda: self.api.get_fresh_token(force_refresh=True)
-            )
+            fresh_jwt = await self._async_get_lan_token(True)
             try:
                 used_auth = await async_send_lan_command(
                     session,
@@ -653,9 +685,10 @@ class DeLonghiMqttClient:
                     response_matcher=response_matcher,
                     on_status=self._apply_status_snapshot,
                     action_label=action_label,
-                    preferred_auth=self._preferred_lan_auth,
+                    preferred_auth=preferred,
                 )
                 self._preferred_lan_auth = used_auth
+                self._lan_client.preferred_auth = used_auth
                 return True
             except LanConnectionError as err:
                 _LOGGER.debug("LAN2LAN unavailable after JWT refresh (%s); falling back to cloud MQTT", err)
@@ -683,6 +716,7 @@ class DeLonghiMqttClient:
                 try:
                     if await self._try_lan_command(
                         lan_ip=lan_ip,
+                        request_id=request_id,
                         frame_builder=frame_builder,
                         response_matcher=response_matcher,
                         action_label=action_label,

@@ -19,7 +19,7 @@ Verified live against ECAM47080 (DLAWSAgent 1.0.9 / FWWiFi 1.1.25):
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import inspect
 import ipaddress
 import json
@@ -327,6 +327,76 @@ def _auth_order(preferred_auth: str | None) -> tuple[str, ...]:
     return LAN_AUTH_MESSAGES
 
 
+async def _dispatch_status_callback(
+    on_status: Callable[[dict[str, Any]], Any] | None,
+    status_update: dict[str, Any],
+) -> None:
+    """Invoke optional sync/async StatusService callback safely."""
+    if on_status is None:
+        return
+    try:
+        result = on_status(status_update)
+        if inspect.isawaitable(result):
+            await result
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Ignoring StatusService callback failure: %s", err)
+
+
+async def _open_and_authenticate_ws(
+    session: Any,
+    *,
+    host: str,
+    serial_number: str,
+    jwt: str,
+    preferred_auth: str | None = None,
+    timeout: float = 8.0,
+) -> tuple[Any, int, str]:
+    """Open `wss://<host>:443/ws/lan2lan` (`heartbeat=None`) and complete `auth`/`AUTH`."""
+    import aiohttp
+
+    url = build_lan_ws_url(host)
+    ssl_ctx = await _get_ssl_context()
+    last_auth_err: LanAuthRejectedError | None = None
+
+    for auth_msg in _auth_order(preferred_auth):
+        ws = None
+        close_ws = True
+        try:
+            ws = await asyncio.wait_for(
+                session.ws_connect(
+                    url,
+                    ssl=ssl_ctx,
+                    heartbeat=None,
+                    timeout=aiohttp.ClientWSTimeout(ws_close=5.0),
+                ),
+                timeout=timeout,
+            )
+            await ws.send_str(build_auth_frame(serial_number=serial_number, jwt=jwt, message=auth_msg))
+            auth_raw = await asyncio.wait_for(ws.receive(), timeout=timeout)
+            if auth_raw.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                raise LanConnectionError(f"Unexpected LAN auth WS frame type: {auth_raw.type!r}")
+            auth_payload = parse_lan_message(auth_raw.data)
+            conn_id = parse_auth_response(auth_payload)
+            close_ws = False
+            return ws, conn_id, auth_msg
+        except LanAuthRejectedError as err:
+            last_auth_err = err
+            continue
+        except (LanProtocolError, LanConnectionError):
+            raise
+        except (aiohttp.ClientError, TimeoutError, OSError) as err:
+            raise LanConnectionError(sanitize_text(f"LAN WebSocket connection failed: {err}")) from None
+        finally:
+            if close_ws and ws is not None:
+                try:
+                    await ws.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    assert last_auth_err is not None
+    raise last_auth_err
+
+
 async def async_send_lan_command(
     session: Any,
     *,
@@ -348,88 +418,251 @@ async def async_send_lan_command(
     """
     import aiohttp
 
-    url = build_lan_ws_url(host)
-    ssl_ctx = await _get_ssl_context()
-    last_auth_err: LanAuthRejectedError | None = None
+    ws, conn_id, auth_msg = await _open_and_authenticate_ws(
+        session,
+        host=host,
+        serial_number=serial_number,
+        jwt=jwt,
+        preferred_auth=preferred_auth,
+        timeout=timeout,
+    )
+    try:
+        cmd_frame = frame_builder(conn_id)
+        await ws.send_str(cmd_frame)
 
-    for auth_msg in _auth_order(preferred_auth):
-        ws = None
+        # Command is now on the wire: any subsequent transport failure
+        # must be treated as an uncertain physical outcome (never retry).
         try:
-            ws = await asyncio.wait_for(
-                session.ws_connect(
-                    url,
-                    ssl=ssl_ctx,
-                    heartbeat=None,
-                    timeout=aiohttp.ClientWSTimeout(ws_close=5.0),
-                ),
-                timeout=timeout,
-            )
-            await ws.send_str(build_auth_frame(serial_number=serial_number, jwt=jwt, message=auth_msg))
-            auth_raw = await asyncio.wait_for(ws.receive(), timeout=timeout)
-            if auth_raw.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
-                raise LanConnectionError(f"Unexpected LAN auth WS frame type: {auth_raw.type!r}")
-            auth_payload = parse_lan_message(auth_raw.data)
-            conn_id = parse_auth_response(auth_payload)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise LanUncertainOutcomeError(
+                        f"LAN {action_label} sent, but response timed out; check appliance before retrying."
+                    )
+                msg = await asyncio.wait_for(ws.receive(), timeout=remaining)
+                if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
+                    raise LanUncertainOutcomeError(
+                        f"LAN connection closed after sending {action_label}; check appliance before retrying."
+                    )
+                if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                    continue
+                try:
+                    reply = parse_lan_message(msg.data)
+                except LanProtocolError as err:
+                    _LOGGER.debug("Ignoring malformed LAN frame while awaiting reply: %s", err)
+                    continue
+                status_update = parse_status_service(reply)
+                if status_update is not None:
+                    await _dispatch_status_callback(on_status, status_update)
+                    continue
+                if response_matcher(reply):
+                    return auth_msg
+        except (aiohttp.ClientError, TimeoutError, OSError) as err:
+            raise LanUncertainOutcomeError(
+                sanitize_text(f"LAN reply failed after sending {action_label}: {err}")
+            ) from None
+    finally:
+        try:
+            await ws.close()
+        except Exception:  # noqa: BLE001
+            pass
 
-            cmd_frame = frame_builder(conn_id)
-            await ws.send_str(cmd_frame)
 
-            # Command is now on the wire: any subsequent transport failure
-            # must be treated as an uncertain physical outcome (never retry).
+class Lan2LanClient:
+    """Persistent `/ws/lan2lan` listener for live `StatusService` pushes and fast commands."""
+
+    _RECONNECT_INITIAL = 5.0
+    _RECONNECT_MAX = 60.0
+
+    def __init__(
+        self,
+        session_getter: Callable[[], Any],
+        *,
+        serial_number: str | None,
+        token_getter: Callable[[bool], Awaitable[str]],
+        on_status: Callable[[dict[str, Any]], Any],
+        preferred_auth: str | None = None,
+    ) -> None:
+        self._session_getter = session_getter
+        self._serial_number = serial_number
+        self._token_getter = token_getter
+        self._on_status = on_status
+        self.preferred_auth = preferred_auth
+
+        self._host: str | None = None
+        self._stopped = False
+        self._ws: Any = None
+        self._conn_id: int | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+
+    @property
+    def is_connected(self) -> bool:
+        return (
+            self._ws is not None
+            and not getattr(self._ws, "closed", False)
+            and self._conn_id is not None
+        )
+
+    def _fail_pending(self, reason: str) -> None:
+        for req_id, fut in list(self._pending.items()):
+            self._pending.pop(req_id, None)
+            if not fut.done():
+                fut.set_exception(LanUncertainOutcomeError(reason))
+
+    def update_host(self, host: str | None) -> None:
+        """Start or retarget the persistent LAN2LAN listener when LanIpAddress changes."""
+        if self._stopped or not self._serial_number:
+            return
+        if not isinstance(host, str) or not host.strip():
+            return
+        try:
+            clean_host = validate_lan_host(host)
+        except LanProtocolError:
+            return
+
+        if clean_host == self._host and self._task is not None and not self._task.done():
+            return
+
+        self._host = clean_host
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        self._task = asyncio.create_task(self._run_loop())
+
+    async def async_stop(self) -> None:
+        """Stop the persistent listener and close any active WebSocket."""
+        self._stopped = True
+        task, self._task = self._task, None
+        ws, self._ws, self._conn_id = self._ws, None, None
+        self._fail_pending("LAN connection stopped after sending command; check appliance before retrying.")
+        if ws is not None:
             try:
-                loop = asyncio.get_running_loop()
-                deadline = loop.time() + timeout
-                while True:
-                    remaining = deadline - loop.time()
-                    if remaining <= 0:
-                        raise LanUncertainOutcomeError(
-                            f"LAN {action_label} sent, but response timed out; check appliance before retrying."
-                        )
-                    msg = await asyncio.wait_for(ws.receive(), timeout=remaining)
+                await ws.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def async_send_command(
+        self,
+        *,
+        request_id: str,
+        frame_builder: Callable[[int], str],
+        response_matcher: Callable[[dict[str, Any]], bool],
+        action_label: str = "command",
+        timeout: float = 8.0,
+    ) -> bool:
+        """Send a command on the open persistent WS if connected; returns False if unavailable."""
+        if not self.is_connected:
+            return False
+
+        ws = self._ws
+        conn_id = self._conn_id
+        assert ws is not None and conn_id is not None
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending[request_id] = fut
+        try:
+            cmd_frame = frame_builder(conn_id)
+            try:
+                await ws.send_str(cmd_frame)
+            except Exception as err:  # noqa: BLE001
+                raise LanUncertainOutcomeError(
+                    sanitize_text(f"LAN send failed for {action_label}: {err}")
+                ) from None
+
+            try:
+                reply = await asyncio.wait_for(fut, timeout=timeout)
+            except TimeoutError:
+                raise LanUncertainOutcomeError(
+                    f"LAN {action_label} sent, but response timed out; check appliance before retrying."
+                ) from None
+            response_matcher(reply)
+            return True
+        finally:
+            self._pending.pop(request_id, None)
+
+    async def _run_loop(self) -> None:
+        import aiohttp
+
+        backoff = self._RECONNECT_INITIAL
+        while not self._stopped and self._host and self._serial_number:
+            ws = None
+            try:
+                session = self._session_getter()
+                jwt = await self._token_getter(False)
+                try:
+                    ws, conn_id, auth_msg = await _open_and_authenticate_ws(
+                        session,
+                        host=self._host,
+                        serial_number=self._serial_number,
+                        jwt=jwt,
+                        preferred_auth=self.preferred_auth,
+                    )
+                except LanAuthRejectedError:
+                    fresh_jwt = await self._token_getter(True)
+                    ws, conn_id, auth_msg = await _open_and_authenticate_ws(
+                        session,
+                        host=self._host,
+                        serial_number=self._serial_number,
+                        jwt=fresh_jwt,
+                        preferred_auth=self.preferred_auth,
+                    )
+
+                self.preferred_auth = auth_msg
+                self._ws = ws
+                self._conn_id = conn_id
+                backoff = self._RECONNECT_INITIAL
+                _LOGGER.debug("Persistent LAN2LAN connected (ConnectionId=%d)", conn_id)
+
+                while not self._stopped:
+                    msg = await ws.receive()
                     if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
-                        raise LanUncertainOutcomeError(
-                            f"LAN connection closed after sending {action_label}; check appliance before retrying."
-                        )
+                        break
                     if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
                         continue
                     try:
                         reply = parse_lan_message(msg.data)
                     except LanProtocolError as err:
-                        _LOGGER.debug("Ignoring malformed LAN frame while awaiting reply: %s", err)
+                        _LOGGER.debug("Ignoring malformed persistent LAN frame: %s", err)
                         continue
+
                     status_update = parse_status_service(reply)
                     if status_update is not None:
-                        if on_status is not None:
-                            try:
-                                result = on_status(status_update)
-                                if inspect.isawaitable(result):
-                                    await result
-                            except Exception as err:  # noqa: BLE001
-                                _LOGGER.debug("Ignoring StatusService callback failure: %s", err)
+                        await _dispatch_status_callback(self._on_status, status_update)
                         continue
-                    if response_matcher(reply):
-                        return auth_msg
-            except (aiohttp.ClientError, TimeoutError, OSError) as err:
-                raise LanUncertainOutcomeError(
-                    sanitize_text(f"LAN reply failed after sending {action_label}: {err}")
-                ) from None
 
-        except LanAuthRejectedError as err:
-            last_auth_err = err
-            continue
-        except (LanProtocolError, LanConnectionError, LanCommandRejectedError, LanUncertainOutcomeError):
-            raise
-        except (aiohttp.ClientError, TimeoutError, OSError) as err:
-            raise LanConnectionError(sanitize_text(f"LAN WebSocket connection failed: {err}")) from None
-        finally:
-            if ws is not None:
-                try:
-                    await ws.close()
-                except Exception:  # noqa: BLE001
-                    pass
+                    req_id = reply.get("RequestId")
+                    if isinstance(req_id, str):
+                        fut = self._pending.get(req_id)
+                        if fut is not None and not fut.done():
+                            fut.set_result(reply)
+            except asyncio.CancelledError:
+                raise
+            except (LanAuthRejectedError, LanConnectionError, LanProtocolError, aiohttp.ClientError, OSError) as err:
+                _LOGGER.debug("Persistent LAN2LAN disconnected (%s); retrying in %.0fs", err, backoff)
+            finally:
+                self._ws = None
+                self._conn_id = None
+                self._fail_pending(
+                    "LAN connection closed after sending command; check appliance before retrying."
+                )
+                if ws is not None:
+                    try:
+                        await ws.close()
+                    except Exception:  # noqa: BLE001
+                        pass
 
-    assert last_auth_err is not None
-    raise last_auth_err
+            if not self._stopped:
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, self._RECONNECT_MAX)
 
 
 async def async_send_lan_machine_ui(
