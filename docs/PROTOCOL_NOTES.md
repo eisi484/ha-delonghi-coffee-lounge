@@ -178,19 +178,16 @@ Cross-referencing the live `DrinkVisibility` + `BrewingStatisticsTotals.Recipes`
 
 ---
 
-## 9. Open Reverse-Engineering Targets (`lan2lan` & `libapp.so`)
+## 9. App Native Client Findings (`WebSocketClient.java` / `libapp.so` v2)
 
-To unlock the remaining capabilities over `/ws/lan2lan` (and confirm which features `ECAM47080` / `DLAWSAgent 1.0.9` supports vs. newer models), the following items in `My Coffee Lounge` (`libapp.so` / Dart AOT snapshot + native libs) still need exact schema extraction:
+Cross-checking `My Coffee Lounge 1.5.0` (`WebSocketClient.java`, `AWSCloudApplianceConnection.java`, `libapp.so`) against live `ECAM47080` (`DLAWSAgent 1.0.9`) telemetry:
 
-1. **Full `/ws/lan2lan` client lifecycle in the app:**
-   - How does the app discover the machine on LAN (`LanIpAddress` from `MachineStatus`, mDNS `_http._tcp` / `_delonghi`, or UDP broadcast)?
-   - Does the app keep the `/ws/lan2lan` socket open after `BeverageRequestResponse: OK` to stream all `StatusService` frames until `Status == "Idle"`, and how does it avoid idle disconnects without WS `PING`?
-   - Complete list of `Message` names dispatched over `/ws/lan2lan` (beyond `auth`/`AUTH`, `MachineUI`, `BeverageRequest`, `Edit*`, `SetProfile`).
-2. **Maintenance & cleaning (`ServiceRequest`):**
-   - Exact JSON fields (`ServiceId` / `Command` / `Action` / enum values) for rinse, descaling, milk carafe clean, water filter replacement, and empty-circuit routines.
-3. **Profiles & custom recipes:**
-   - Exact schemas for `WriteUserProfileRequest`, `DeleteUserProfileRequest`, `SetProfileRecipeRequest`, `SetCustomRecipeRequest`, and `ResetRecipeRequest` (including how `CustomBev1–6` slots `230–235` are configured and invoked via `BeverageRequest`).
-   - Whether `ECAM47080` supports writing `UserConf` settings (`SoundEnable`, `EnergySavingMode`, `CupWarmer`, `ShutoffOn`, `DisableTurnON`) through another command, or only on the machine touchscreen.
-4. **Extended `BeverageRequest.beverageParameters` & telemetry enums:**
-   - Exact parameter names/units for `ExtraShotEnabled`, `Double`, `MilkFoam`, `Inversion`, `CoffeeCreaminess`, `LengthIndex`, `CoffeeTemperature`, and `Granulometry`.
-   - Full `CurrMode` integer table and `StepDescr` state strings from the app.
+- **LAN Discovery:** Confirmed **no mDNS, UDP broadcast, or BLE scan** is used for LAN discovery — the app exclusively connects to `wss://<LanIpAddress>:443/ws/lan2lan` from the AWS shadow/API.
+- **Persistent WebSocket & Keepalive:** `WebSocketClient.java` keeps a **single persistent WebSocket** open (relying on TCP keepalive only, never sending WS-level `PING` frames) and wraps incoming `StatusService` JSON strings (`Response: "{...}"`) directly into `{"state": {"reported": <inner>}}` shadow updates.
+- **Static vs. Live Wire Format Differences on `ECAM47080` (`DLAWSAgent 1.0.9`):**
+  - Command replies on `ECAM47080` use dedicated `*Response` message names (`MachineUIResponse`, `BeverageRequestResponse`), while **unsupported** commands echo the request's `Message` with `"Response": "NOT IMPLEMENTED"`.
+  - `StatusService` on `ECAM47080` delivers `StepDescr` as a **string** (`"Grinding"`, `"Unknown"`) and `CurrMode` as an **integer** (`1` = power on, `2` = power off, `7` = `Idle` / active mode).
+- **Candidate Commands Not Yet Tested Live on `ECAM47080`:**
+  - **`ServiceRequest`:** `{"AppId":"MCL","Message":"ServiceRequest","Type":"<type>","RequestId":"<str>"}` with candidate `Type` values `"Rinse"`, `"cold"`, `"hot"`, `"Clean"`, `"calc"`, `"BeanAdapt"`, `"Drain"`.
+  - **Recipes & Profiles:** `SetProfileRecipe` / `SetProfileRecipeRequest`, `SetCustomRecipeRequest` (`RecipeId` `230–235`), `ResetRecipeRequest`, `WriteUserProfileRequest`, `DeleteUserProfileRequest`.
+  - **Extended `BeverageRequest.beverageParameters`:** `size` (`size_step_small`..`extra_large`), `CoffeeTemperature`, `Granulometry`, `MilkFoam`, `ExtraShotEnabled`, `Double`, `Inversion`.
