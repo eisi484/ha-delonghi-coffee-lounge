@@ -175,3 +175,22 @@ Cross-referencing the live `DrinkVisibility` + `BrewingStatisticsTotals.Recipes`
 - **Mug Iced (`100–107`):** `100` Mug Iced Brew Over Ice, `101` Mug Iced Americano, `102` Mug Iced Cappuccino, `103` Mug Iced Latte Macchiato, `104` Mug Iced Caffè Latte, `105` Mug Iced Cappuccino Mix, `106` Mug Iced Flat White, `107` Mug Iced Cold Milk
 - **Cold Brew & Cold Brew Mug (`120–124`, `140–142`):** `120` Cold Brew Coffee, `121` Cold Brew Coffee Essence, `122` Cold Brew Coffee Pot, `123` Cold Brew Latte, `124` Cold Brew Cappuccino, `140` Cold Brew Mug, `141` Cold Brew Latte Mug, `142` Cold Brew Cappuccino Mug
 - **Custom Recipe Slots (`230–235`):** `230–235` `CustomBev1–CustomBev6` (matching `MachineCapabilities.CustomizedDrinks = 6`)
+
+---
+
+## 9. Open Reverse-Engineering Targets (`lan2lan` & `libapp.so`)
+
+To unlock the remaining capabilities over `/ws/lan2lan` (and confirm which features `ECAM47080` / `DLAWSAgent 1.0.9` supports vs. newer models), the following items in `My Coffee Lounge` (`libapp.so` / Dart AOT snapshot + native libs) still need exact schema extraction:
+
+1. **Full `/ws/lan2lan` client lifecycle in the app:**
+   - How does the app discover the machine on LAN (`LanIpAddress` from `MachineStatus`, mDNS `_http._tcp` / `_delonghi`, or UDP broadcast)?
+   - Does the app keep the `/ws/lan2lan` socket open after `BeverageRequestResponse: OK` to stream all `StatusService` frames until `Status == "Idle"`, and how does it avoid idle disconnects without WS `PING`?
+   - Complete list of `Message` names dispatched over `/ws/lan2lan` (beyond `auth`/`AUTH`, `MachineUI`, `BeverageRequest`, `Edit*`, `SetProfile`).
+2. **Maintenance & cleaning (`ServiceRequest`):**
+   - Exact JSON fields (`ServiceId` / `Command` / `Action` / enum values) for rinse, descaling, milk carafe clean, water filter replacement, and empty-circuit routines.
+3. **Profiles & custom recipes:**
+   - Exact schemas for `WriteUserProfileRequest`, `DeleteUserProfileRequest`, `SetProfileRecipeRequest`, `SetCustomRecipeRequest`, and `ResetRecipeRequest` (including how `CustomBev1–6` slots `230–235` are configured and invoked via `BeverageRequest`).
+   - Whether `ECAM47080` supports writing `UserConf` settings (`SoundEnable`, `EnergySavingMode`, `CupWarmer`, `ShutoffOn`, `DisableTurnON`) through another command, or only on the machine touchscreen.
+4. **Extended `BeverageRequest.beverageParameters` & telemetry enums:**
+   - Exact parameter names/units for `ExtraShotEnabled`, `Double`, `MilkFoam`, `Inversion`, `CoffeeCreaminess`, `LengthIndex`, `CoffeeTemperature`, and `Granulometry`.
+   - Full `CurrMode` integer table and `StepDescr` state strings from the app.
