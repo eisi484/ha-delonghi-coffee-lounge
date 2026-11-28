@@ -214,3 +214,106 @@ class TestLanProtocol(unittest.TestCase):
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             asyncio.run(_scenario_fallback())
             asyncio.run(_scenario_uncertain_post_send())
+
+    def test_build_and_parse_beverage_request_and_status_service(self) -> None:
+        lan_frame = json.loads(
+            lan.build_beverage_request_frame(
+                recipe_id=1,
+                request_id="esp01",
+                beverage_parameters={"Water": 40, "Aroma": 4},
+                connection_id=1,
+            )
+        )
+        self.assertEqual(
+            lan_frame,
+            {
+                "AppId": "MCL",
+                "Message": "BeverageRequest",
+                "RequestId": "esp01",
+                "RecipeId": 1,
+                "BeverageId": 1,
+                "ProfileId": 1,
+                "Custom": False,
+                "Save": False,
+                "StopStep": 0,
+                "StopBrew": False,
+                "beverageParameters": {"Water": 40, "Aroma": 4},
+                "ConnectionId": 1,
+            },
+        )
+        cloud_stop = json.loads(
+            lan.build_beverage_request_frame(
+                recipe_id=1,
+                request_id="stop1",
+                stop_brew=True,
+                beverage_parameters={},
+            )
+        )
+        self.assertNotIn("ConnectionId", cloud_stop)
+        self.assertTrue(cloud_stop["StopBrew"])
+
+        with self.assertRaises(lan.LanProtocolError):
+            lan.build_beverage_request_frame(recipe_id=-1, request_id="bad")
+        with self.assertRaises(lan.LanProtocolError):
+            lan.build_beverage_request_frame(recipe_id=1, request_id="bad", beverage_parameters={"Water": True})  # type: ignore[dict-item]
+
+        self.assertTrue(
+            lan.parse_beverage_request_response(
+                {"Message": "BeverageRequestResponse", "RequestId": "esp01", "Response": "OK"},
+                expected_request_id="esp01",
+            )
+        )
+        self.assertFalse(
+            lan.parse_beverage_request_response(
+                {"Message": "BeverageRequestResponse", "RequestId": "other", "Response": "OK"},
+                expected_request_id="esp01",
+            )
+        )
+        with self.assertRaises(lan.LanCommandRejectedError):
+            lan.parse_beverage_request_response(
+                {"Message": "BeverageRequestResponse", "RequestId": "stop1", "Response": "KO", "ErrorDescription": "generic alarm"},
+                expected_request_id="stop1",
+            )
+
+        status = lan.parse_status_service(
+            {"Message": "StatusService", "Response": json.dumps({"Status": "Busy", "StepDescr": "Grinding"})}
+        )
+        self.assertEqual(status, {"Status": "Busy", "StepDescr": "Grinding"})
+        self.assertIsNone(lan.parse_status_service({"Message": "StatusService", "Response": "{bad-json"}))
+        self.assertIsNone(lan.parse_status_service({"Message": "Other", "Response": "{}"}))
+
+    def test_async_send_lan_beverage_request_forwards_status_service(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+        received_statuses: list[dict] = []
+
+        async def _scenario() -> None:
+            ws = _FakeWS(
+                [
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 2})),
+                    _FakeMsg(
+                        _FakeWSMsgType.TEXT,
+                        json.dumps({"Message": "StatusService", "Response": json.dumps({"Status": "Busy", "StepDescr": "Grinding"})}),
+                    ),
+                    _FakeMsg(
+                        _FakeWSMsgType.TEXT,
+                        json.dumps({"Message": "BeverageRequestResponse", "RequestId": "esp02", "Response": "OK"}),
+                    ),
+                ]
+            )
+            session = _FakeSession([ws])
+            used_auth = await lan.async_send_lan_beverage_request(
+                session,
+                host="192.168.1.50",
+                serial_number="000000ZZ00000000001",
+                jwt="jwt-token",
+                recipe_id=1,
+                request_id="esp02",
+                beverage_parameters={"Water": 40, "Aroma": 4},
+                on_status=received_statuses.append,
+            )
+            self.assertEqual(used_auth, "auth")
+            self.assertEqual(received_statuses, [{"Status": "Busy", "StepDescr": "Grinding"}])
+            self.assertTrue(ws.closed)
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())

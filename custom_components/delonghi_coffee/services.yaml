@@ -6,8 +6,7 @@ ble_pair:
     optional WLAN-Zugangsdaten, liest die Seriennummer der Maschine aus und
     bestätigt die Kopplung beim De'Longhi-Cloud-Account. Setzt voraus, dass
     bereits ein De'Longhi-Coffee-Lounge-Konto in dieser Integration
-    eingerichtet ist. Baut KEINE lokale LAN2LAN-Verbindung auf — der dafür
-    nötige AuthToken ist weiterhin unbekannt.
+    eingerichtet ist.
   fields:
     ble_mac:
       name: BLE-MAC-Adresse
@@ -36,5 +35,120 @@ ble_pair:
     password:
       name: WLAN-Passwort
       description: Leer lassen, um die WLAN-Provisionierung zu überspringen.
+      selector:
+        text:
+
+brew:
+  name: Brew beverage
+  description: >-
+    Start brewing a beverage on an Idle machine after checking blocking alarms
+    and required accessories (local /ws/lan2lan first, AWS IoT MQTT fallback).
+  fields:
+    recipe:
+      name: Recipe
+      description: Recipe name (for example Espresso, Cappuccino, Long) or numeric RecipeId (for example 1).
+      required: true
+      example: "Espresso"
+      selector:
+        text:
+    water:
+      name: Coffee water (ml / units)
+      description: Optional water volume override within the recipe's allowed range.
+      example: 40
+      selector:
+        number:
+          min: 20
+          max: 270
+          step: 1
+          mode: box
+    water_qty2:
+      name: Hot water (ml)
+      description: Optional second water phase for Americano, Verlängerter, Hot Water, or Tea.
+      selector:
+        number:
+          min: 20
+          max: 420
+          step: 1
+          mode: box
+    milk:
+      name: Milk quantity
+      description: Optional milk quantity for milk-based recipes (requires attached milk carafe).
+      selector:
+        number:
+          min: 50
+          max: 1184
+          step: 1
+          mode: box
+    aroma:
+      name: Aroma
+      description: Optional aroma strength level (0 to 5/6 depending on recipe; 0 = pre-ground).
+      example: 4
+      selector:
+        number:
+          min: 0
+          max: 6
+          step: 1
+          mode: slider
+    length_index:
+      name: Length index
+      description: Optional machine length index (0 to 4 depending on recipe).
+      selector:
+        number:
+          min: 0
+          max: 4
+          step: 1
+          mode: slider
+    profile_id:
+      name: Profile ID
+      description: User profile slot on the machine (1 to 6).
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 6
+          step: 1
+          mode: box
+    custom:
+      name: Custom recipe
+      description: Send Custom=true (for custom profile slots).
+      default: false
+      selector:
+        boolean:
+    save:
+      name: Save parameters
+      description: Persist overridden parameters on the machine profile (Save=true).
+      default: false
+      selector:
+        boolean:
+    machine_name:
+      name: Machine name
+      description: Optional machine name or serial number when multiple machines are configured.
+      selector:
+        text:
+
+stop_brew:
+  name: Stop brew
+  description: >-
+    Abort an active beverage dispensing operation (StopBrew=true).
+  fields:
+    recipe:
+      name: Recipe
+      description: Optional recipe ID or name (defaults to 1).
+      default: 1
+      selector:
+        text:
+    profile_id:
+      name: Profile ID
+      description: User profile slot on the machine (1 to 6).
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 6
+          step: 1
+          mode: box
+    machine_name:
+      name: Machine name
+      description: Optional machine name or serial number when multiple machines are configured.
       selector:
         text:

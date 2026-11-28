@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 from typing import Any
+import unicodedata
 
 from .const import (
     BREWING_CLUSTER_KEYS,
@@ -318,3 +319,236 @@ def recipe_display_name(model: object, recipe_id: int) -> str | None:
     if normalize_model_code(model) in ELETTA_ULTRA_MODELS:
         return ELETTA_ULTRA_DRINK_NAMES.get(recipe_id)
     return None
+
+
+@dataclass(frozen=True)
+class RecipeSpec:
+    """Default beverage parameters, safe ranges, and required accessory for one recipe."""
+
+    defaults: dict[str, int]
+    ranges: dict[str, tuple[int, int]]
+    accessory: str | None = None
+
+
+def _spec(
+    defaults: dict[str, int],
+    ranges: dict[str, tuple[int, int]],
+    accessory: str | None = None,
+) -> RecipeSpec:
+    return RecipeSpec(defaults=defaults, ranges=ranges, accessory=accessory)
+
+
+# Default parameters, ContentStack min/max ranges, and required accessory for
+# built-in ECAM47080 recipes (SKU 0132250242).
+ELETTA_ULTRA_RECIPE_SPECS: dict[int, RecipeSpec] = {
+    1: _spec({"Water": 40, "Aroma": 4}, {"Water": (20, 80), "Aroma": (0, 6), "LengthIndex": (0, 4)}),
+    3: _spec({"Water": 160, "Aroma": 3}, {"Water": (115, 250), "Aroma": (0, 5), "LengthIndex": (0, 4)}),
+    4: _spec({"Water": 80, "Aroma": 4}, {"Water": (40, 160), "Aroma": (0, 5), "LengthIndex": (0, 4)}),
+    5: _spec({"Water": 120, "Aroma": 1}, {"Water": (80, 180), "Aroma": (1, 1), "LengthIndex": (0, 4)}),
+    6: _spec({"Water": 40, "WaterQty2": 110, "Aroma": 3}, {"Water": (20, 180), "WaterQty2": (50, 300), "Aroma": (0, 5), "LengthIndex": (0, 4)}),
+    7: _spec({"Water": 65, "MilkQty": 210, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (63, 1115), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    8: _spec({"Water": 60, "MilkQty": 329, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (50, 790), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    9: _spec({"Water": 60, "MilkQty": 436, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (57, 1034), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    10: _spec({"Water": 60, "MilkQty": 272, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (61, 1115), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    11: _spec({"Water": 30, "MilkQty": 64, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (50, 1184), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    12: _spec({"MilkQty": 447}, {"MilkQty": (63, 1118), "LengthIndex": (0, 4)}, "hot_milk"),
+    13: _spec({"Water": 100, "MilkQty": 184, "Aroma": 1}, {"Water": (80, 180), "MilkQty": (60, 1105), "Aroma": (1, 1), "LengthIndex": (0, 4)}, "hot_milk"),
+    15: _spec({"Water": 65, "MilkQty": 210, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (63, 1115), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    16: _spec({"WaterQty2": 250}, {"WaterQty2": (20, 420), "LengthIndex": (0, 4)}, "water_spout"),
+    20: _spec({"Water": 120, "Aroma": 3}, {"Water": (80, 180), "Aroma": (0, 5), "LengthIndex": (0, 4)}),
+    22: _spec({"WaterQty2": 150}, {"WaterQty2": (20, 420), "LengthIndex": (0, 4)}, "water_spout"),
+    23: _spec({"Water": 125, "Aroma": 3}, {"Water": (125, 125), "Aroma": (1, 5)}),
+    24: _spec({"Water": 40, "MilkQty": 61, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (61, 1115), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    27: _spec({"Water": 100, "Aroma": 1}, {"Water": (80, 120), "Aroma": (0, 1), "LengthIndex": (0, 2)}),
+    28: _spec({"Water": 40, "WaterQty2": 40, "Aroma": 3}, {"Water": (20, 180), "WaterQty2": (30, 300), "Aroma": (0, 5), "LengthIndex": (0, 4)}),
+    29: _spec({"Water": 80, "MilkQty": 106, "Aroma": 4}, {"Water": (20, 180), "MilkQty": (50, 957), "Aroma": (0, 6), "LengthIndex": (0, 4)}, "hot_milk"),
+    30: _spec({"Water": 60, "MilkQty": 276, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (57, 1034), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    31: _spec({"Water": 50, "MilkQty": 227, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (61, 1104), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    32: _spec({"Water": 125, "Aroma": 2}, {"Water": (125, 125), "Aroma": (0, 3)}),
+    33: _spec({"Water": 150, "Aroma": 3}, {"Water": (100, 270), "Aroma": (0, 5), "LengthIndex": (0, 4)}),
+    34: _spec({"Water": 120, "Aroma": 1}, {"Water": (100, 270), "Aroma": (1, 1), "LengthIndex": (0, 3)}),
+    35: _spec({"Water": 120, "Aroma": 1}, {"Water": (100, 270), "Aroma": (1, 1), "LengthIndex": (0, 3)}),
+    36: _spec({"Water": 30, "Aroma": 1}, {"Water": (20, 65), "Aroma": (1, 1), "LengthIndex": (0, 4)}),
+    37: _spec({"Water": 25, "Aroma": 1}, {"Water": (20, 30), "Aroma": (1, 1), "LengthIndex": (0, 2)}),
+    38: _spec({"MilkQty": 315}, {"MilkQty": (63, 1118), "LengthIndex": (0, 4)}, "hot_milk"),
+    39: _spec({"Water": 130, "MilkQty": 255, "Aroma": 3}, {"Water": (20, 180), "MilkQty": (50, 957), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    40: _spec({"Water": 120, "MilkQty": 204, "Aroma": 2}, {"Water": (95, 250), "MilkQty": (61, 1115), "Aroma": (0, 5), "LengthIndex": (0, 4)}, "hot_milk"),
+    50: _spec({"Water": 40, "WaterQty2": 90, "Aroma": 1}, {"Water": (32, 48), "WaterQty2": (72, 108), "Aroma": (0, 1), "LengthIndex": (0, 2)}),
+    51: _spec({"Water": 65, "MilkQty": 101, "Aroma": 1}, {"Water": (52, 78), "MilkQty": (80, 121), "Aroma": (0, 1), "LengthIndex": (0, 2)}, "cold_milk"),
+    52: _spec({"Water": 65, "MilkQty": 150, "Aroma": 1}, {"Water": (52, 78), "MilkQty": (120, 180), "Aroma": (0, 1), "LengthIndex": (0, 2)}, "cold_milk"),
+    53: _spec({"Water": 65, "MilkQty": 101, "Aroma": 1}, {"Water": (52, 78), "MilkQty": (80, 121), "Aroma": (0, 1), "LengthIndex": (0, 2)}, "cold_milk"),
+    54: _spec({"Water": 60, "MilkQty": 103, "Aroma": 1}, {"Water": (48, 72), "MilkQty": (82, 123), "Aroma": (0, 1), "LengthIndex": (0, 2)}, "cold_milk"),
+    55: _spec({"MilkQty": 155}, {"MilkQty": (124, 186), "LengthIndex": (0, 2)}, "cold_milk"),
+    56: _spec({"Water": 65, "MilkQty": 174, "Aroma": 1}, {"Water": (52, 78), "MilkQty": (139, 208), "Aroma": (0, 1), "LengthIndex": (0, 2)}, "cold_milk"),
+    57: _spec({"Water": 60, "Aroma": 1}, {"Water": (48, 72), "Aroma": (0, 1), "LengthIndex": (0, 1)}),
+    80: _spec({"Water": 63, "WaterQty2": 174, "Aroma": 1}, {"Water": (63, 63), "WaterQty2": (174, 174), "Aroma": (0, 1), "LengthIndex": (0, 0)}),
+    81: _spec({"Water": 60, "MilkQty": 200, "Aroma": 1}, {"Water": (60, 60), "MilkQty": (200, 200), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "hot_milk"),
+    82: _spec({"Water": 45, "MilkQty": 238, "Aroma": 1}, {"Water": (45, 45), "MilkQty": (238, 238), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "hot_milk"),
+    83: _spec({"Water": 45, "MilkQty": 319, "Aroma": 1}, {"Water": (45, 45), "MilkQty": (319, 319), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "hot_milk"),
+    84: _spec({"Water": 60, "MilkQty": 200, "Aroma": 1}, {"Water": (60, 60), "MilkQty": (200, 200), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "hot_milk"),
+    85: _spec({"Water": 60, "MilkQty": 272, "Aroma": 1}, {"Water": (60, 60), "MilkQty": (272, 272), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "hot_milk"),
+    86: _spec({"MilkQty": 315}, {"MilkQty": (315, 315), "LengthIndex": (0, 0)}, "hot_milk"),
+    87: _spec({"Water": 215, "Aroma": 1}, {"Water": (215, 215), "Aroma": (0, 1), "LengthIndex": (0, 0)}),
+    100: _spec({"Water": 122, "Aroma": 1}, {"Water": (122, 122), "Aroma": (0, 1), "LengthIndex": (0, 0)}),
+    101: _spec({"Water": 40, "WaterQty2": 90, "Aroma": 1}, {"Water": (40, 40), "WaterQty2": (90, 90), "Aroma": (0, 1), "LengthIndex": (0, 0)}),
+    102: _spec({"Water": 45, "MilkQty": 73, "Aroma": 1}, {"Water": (45, 45), "MilkQty": (73, 73), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "cold_milk"),
+    103: _spec({"Water": 30, "MilkQty": 80, "Aroma": 1}, {"Water": (30, 30), "MilkQty": (80, 80), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "cold_milk"),
+    104: _spec({"Water": 30, "MilkQty": 93, "Aroma": 1}, {"Water": (30, 30), "MilkQty": (93, 93), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "cold_milk"),
+    105: _spec({"Water": 45, "MilkQty": 73, "Aroma": 1}, {"Water": (45, 45), "MilkQty": (73, 73), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "cold_milk"),
+    106: _spec({"Water": 40, "MilkQty": 74, "Aroma": 1}, {"Water": (40, 40), "MilkQty": (74, 74), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "cold_milk"),
+    107: _spec({"MilkQty": 95}, {"MilkQty": (95, 95), "LengthIndex": (0, 0)}, "cold_milk"),
+    120: _spec({"Water": 120, "Aroma": 1}, {"Water": (96, 144), "Aroma": (0, 1), "LengthIndex": (0, 2)}),
+    121: _spec({"Water": 60, "Aroma": 1}, {"Water": (48, 72), "Aroma": (0, 1), "LengthIndex": (1, 1)}),
+    122: _spec({"Water": 120, "Aroma": 1}, {"Water": (120, 120), "Aroma": (0, 1)}),
+    123: _spec({"Water": 60, "MilkQty": 161, "Aroma": 1}, {"Water": (48, 72), "MilkQty": (128, 193), "Aroma": (0, 1), "LengthIndex": (0, 2)}, "cold_milk"),
+    124: _spec({"Water": 60, "MilkQty": 96, "Aroma": 1}, {"Water": (48, 72), "MilkQty": (76, 115), "Aroma": (0, 1), "LengthIndex": (0, 2)}, "cold_milk"),
+    140: _spec({"Water": 180, "Aroma": 1}, {"Water": (120, 240), "Aroma": (0, 1), "LengthIndex": (0, 0)}),
+    141: _spec({"Water": 40, "MilkQty": 106, "Aroma": 1}, {"Water": (30, 60), "MilkQty": (81, 161), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "cold_milk"),
+    142: _spec({"Water": 60, "MilkQty": 96, "Aroma": 1}, {"Water": (40, 70), "MilkQty": (63, 112), "Aroma": (0, 1), "LengthIndex": (0, 0)}, "cold_milk"),
+}
+
+_BLOCKING_ALARMS: frozenset[str] = frozenset(
+    {
+        "TankLevel",
+        "TankPresence",
+        "Waste",
+        "NoCoffee",
+        "BrokenGrinder",
+        "BrewUnitClean",
+        "Clean",
+        "Drain",
+        "Infuser",
+        "MotorPos",
+        "HeaterNTC",
+        "Bubble",
+        "Imbocco",
+        "Fan",
+        "Fridge",
+        "General",
+        "UIMemory",
+    }
+)
+
+
+def _fold_recipe_label(value: str) -> str:
+    """Normalize recipe name/slug for accent- and delimiter-insensitive lookup."""
+    decomposed = unicodedata.normalize("NFKD", value)
+    ascii_only = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", "", ascii_only.casefold())
+
+
+_RECIPE_LOOKUP: dict[str, int] = {}
+for _rid, _name in ELETTA_ULTRA_DRINK_NAMES.items():
+    _RECIPE_LOOKUP[_fold_recipe_label(_name)] = _rid
+for _rid, _tkey in ELETTA_ULTRA_RECIPE_KEYS.items():
+    _slug = _tkey.removeprefix("recipe_").removesuffix("_brew_count")
+    _RECIPE_LOOKUP.setdefault(_fold_recipe_label(_slug), _rid)
+    _RECIPE_LOOKUP.setdefault(_fold_recipe_label(_tkey), _rid)
+
+
+def resolve_recipe_id(model: object, recipe: int | str) -> int | None:
+    """Resolve a recipe ID or Eletta Ultra drink name/slug to a numeric recipe ID."""
+    if isinstance(recipe, int) and not isinstance(recipe, bool):
+        return recipe if 0 <= recipe <= _MAX_RECIPE_ID else None
+    if not isinstance(recipe, str):
+        return None
+    stripped = recipe.strip()
+    if not stripped:
+        return None
+    if stripped.isdigit():
+        rid = int(stripped)
+        return rid if 0 <= rid <= _MAX_RECIPE_ID else None
+    if normalize_model_code(model) in ELETTA_ULTRA_MODELS:
+        return _RECIPE_LOOKUP.get(_fold_recipe_label(stripped))
+    return None
+
+
+def get_recipe_spec(model: object, recipe_id: int) -> RecipeSpec | None:
+    """Return built-in RecipeSpec for (model, recipe_id), if known."""
+    if normalize_model_code(model) in ELETTA_ULTRA_MODELS:
+        return ELETTA_ULTRA_RECIPE_SPECS.get(recipe_id)
+    return None
+
+
+def build_beverage_parameters(
+    spec: RecipeSpec | None,
+    *,
+    overrides: dict[str, int] | None = None,
+) -> dict[str, int]:
+    """Merge recipe default parameters with caller overrides and validate known bounds."""
+    params: dict[str, int] = dict(spec.defaults) if spec is not None else {}
+    if overrides:
+        for key, val in overrides.items():
+            if not isinstance(val, int) or isinstance(val, bool):
+                raise ValueError(f"Beverage parameter {key} must be an integer, got {val!r}")
+            if spec is not None and spec.ranges:
+                if key not in spec.ranges:
+                    allowed = ", ".join(sorted(spec.ranges))
+                    raise ValueError(
+                        f"Parameter {key!r} is not supported for this recipe (allowed: {allowed})."
+                    )
+                min_v, max_v = spec.ranges[key]
+                if not (min_v <= val <= max_v):
+                    raise ValueError(
+                        f"Parameter {key} must be between {min_v} and {max_v} for this recipe (got {val})."
+                    )
+            params[key] = val
+    return params
+
+
+def validate_brew_preconditions(
+    status_doc: dict[str, Any] | None,
+    *,
+    spec: RecipeSpec | None = None,
+) -> None:
+    """Ensure machine state, alarms, and required accessories allow safe brewing."""
+    if not isinstance(status_doc, dict) or not status_doc:
+        raise ValueError("Machine status is not yet available; wait for shadow telemetry before brewing.")
+
+    machine_status = status_doc.get("Status")
+    if not isinstance(machine_status, str) or machine_status.casefold() != "idle":
+        raise ValueError(
+            f"Machine must be Idle before brewing (current status: {machine_status or 'unknown'})."
+        )
+
+    alarms = status_doc.get("alarms")
+    active_blocking: list[str] = []
+    if isinstance(alarms, dict):
+        for alarm in sorted(_BLOCKING_ALARMS):
+            if alarms.get(alarm) is True:
+                active_blocking.append(alarm)
+
+    peripherals = status_doc.get("peripherals")
+    if (
+        isinstance(peripherals, dict)
+        and peripherals.get("WaterTankLow") is True
+        and "TankLevel" not in active_blocking
+    ):
+        active_blocking.append("WaterTankLow")
+
+    if active_blocking:
+        raise ValueError(
+            "Cannot brew while blocking machine alarms are active: " + ", ".join(active_blocking)
+        )
+
+    if spec is None or spec.accessory is None:
+        return
+
+    accessories = status_doc.get("accessories")
+    if not isinstance(accessories, dict) or not accessories:
+        return
+
+    if spec.accessory == "water_spout":
+        water_ok = accessories.get("Water") is True or (
+            "Water" not in accessories
+            and isinstance(peripherals, dict)
+            and peripherals.get("WaterSpout") is True
+        )
+        if not water_ok:
+            raise ValueError("Hot water spout accessory must be attached for this recipe.")
+    elif spec.accessory == "hot_milk":
+        if accessories.get("IDFHot") is not True:
+            raise ValueError("Hot milk carafe (LatteCrema Hot) must be attached for this recipe.")
+    elif spec.accessory == "cold_milk":
+        if accessories.get("IDFCold") is not True:
+            raise ValueError("Cold milk carafe (LatteCrema Cool) must be attached for this recipe.")

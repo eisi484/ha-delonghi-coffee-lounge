@@ -79,6 +79,17 @@ COMMAND_EXPIRY_SECONDS: Final = 15
 COMMAND_RESPONSE_TIMEOUT_SECONDS: Final = 10
 TURN_OFF: Final = 1
 TURN_ON: Final = 2
+DEFAULT_BREW_PROFILE_ID: Final = 1
+
+# Wire protocol message types (shared by local /ws/lan2lan and AWS MQTT commands)
+MSG_MACHINE_UI: Final = "MachineUI"
+MSG_MACHINE_UI_RESPONSE: Final = "MachineUIResponse"
+MSG_BEVERAGE_REQUEST: Final = "BeverageRequest"
+MSG_BEVERAGE_REQUEST_RESPONSE: Final = "BeverageRequestResponse"
+MSG_STATUS_SERVICE: Final = "StatusService"
+
+SERVICE_BREW: Final = "brew"
+SERVICE_STOP_BREW: Final = "stop_brew"
 
 # Brewing statistics keys & time-of-day buckets
 BREWING_STATISTICS_KEYS: Final[dict[str, str]] = {

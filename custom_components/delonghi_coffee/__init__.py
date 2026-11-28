@@ -44,6 +44,7 @@ from .const import (
     CONF_SESSION_SECRET,
     CONF_SESSION_TOKEN,
     CONF_WATER_PULSES_PER_LITER,
+    DEFAULT_BREW_PROFILE_ID,
     DEFAULT_ENABLE_STATISTICS,
     DEFAULT_GIGYA_POOL,
     DOMAIN,
@@ -56,6 +57,8 @@ from .const import (
     MQTT_RECONNECT_MAX_SECONDS,
     MQTT_SUBSCRIBE_TIMEOUT_SECONDS,
     PLATFORMS,
+    SERVICE_BREW,
+    SERVICE_STOP_BREW,
     SHADOW_BREWING_STATISTICS,
     SHADOW_DRINK_VISIBILITY,
     SHADOW_MACHINE_CAPABILITIES,
@@ -72,14 +75,23 @@ from .lan import (
     LanConnectionError,
     LanProtocolError,
     LanUncertainOutcomeError,
-    async_send_lan_machine_ui,
+    async_send_lan_command,
+    build_beverage_request_frame,
     build_machine_ui_frame,
     generate_request_id,
+    parse_beverage_request_response,
     parse_machine_ui_response,
     validate_lan_host,
 )
 from .redact import get_logger, mask_serial
-from .statistics import parse_brewing_statistics, parse_drink_visibility
+from .statistics import (
+    build_beverage_parameters,
+    get_recipe_spec,
+    parse_brewing_statistics,
+    parse_drink_visibility,
+    resolve_recipe_id,
+    validate_brew_preconditions,
+)
 
 _LOGGER = get_logger(__name__)
 
@@ -104,6 +116,7 @@ class DeLonghiMqttClient:
         machine_name: str,
         *,
         serial_number: str | None = None,
+        model: str | None = None,
         enable_statistics: bool = DEFAULT_ENABLE_STATISTICS,
         on_auth_failed: Any = None,
     ) -> None:
@@ -111,6 +124,7 @@ class DeLonghiMqttClient:
         self.api = api
         self.machine_name = machine_name
         self.serial_number = serial_number
+        self.model = model
         self.enable_statistics = enable_statistics
         self._on_auth_failed = on_auth_failed
 
@@ -129,7 +143,7 @@ class DeLonghiMqttClient:
         self._reconnect_scheduled = False
         self._connected_at: float = 0.0
         self._force_refresh_next = False
-        self._power_lock = asyncio.Lock()
+        self._command_lock = asyncio.Lock()
         self._preferred_lan_auth: str | None = None
         self._command_waiter_lock = threading.Lock()
         self._command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
@@ -542,18 +556,29 @@ class DeLonghiMqttClient:
 
         self._dispatch_update()
 
-    def send_cloud_machine_ui(self, turn_on_off: int, request_id: str) -> dict[str, Any]:
-        """Publish one MachineUI command via AWS IoT MQTT5 (15s expiry) and await reply."""
+    @callback
+    def _apply_status_snapshot(self, reported: dict[str, Any]) -> None:
+        """Apply a live MachineStatus dict pushed over LAN2LAN StatusService."""
+        if isinstance(reported, dict):
+            self.data["status"] = reported
+            self._dispatch_update()
+
+    def _send_cloud_command(
+        self,
+        *,
+        payload_str: str,
+        request_id: str,
+        response_parser: Any,
+        action_label: str,
+    ) -> dict[str, Any]:
+        """Publish one command via AWS IoT MQTT5 (15s expiry) and await its response."""
         from awscrt import mqtt5
 
         if self._client is None or not self.connected:
             raise RuntimeError("De'Longhi MQTT is disconnected")
 
         topic = f"{self.machine_name}/commands/request"
-        payload = build_machine_ui_frame(
-            turn_on_off=turn_on_off,
-            request_id=request_id,
-        ).encode("utf-8")
+        payload = payload_str.encode("utf-8")
 
         done = threading.Event()
         result_box: dict[str, Any] = {}
@@ -573,37 +598,42 @@ class DeLonghiMqttClient:
         except Exception as err:
             with self._command_waiter_lock:
                 self._command_waiters.pop(request_id, None)
-            raise RuntimeError(f"Failed to send cloud MachineUI command: {err}") from err
+            raise RuntimeError(f"Failed to send cloud {action_label}: {err}") from err
 
         try:
             if not done.wait(timeout=COMMAND_RESPONSE_TIMEOUT_SECONDS):
                 raise LanUncertainOutcomeError(
-                    "Cloud power command sent, but MachineUIResponse timed out; check appliance before retrying."
+                    f"Cloud {action_label} sent, but response timed out; check appliance before retrying."
                 )
-            parse_machine_ui_response(
-                result_box,
-                expected_request_id=request_id,
-                expected_turn_on_off=turn_on_off,
-            )
+            response_parser(result_box)
             return dict(result_box)
         finally:
             with self._command_waiter_lock:
                 self._command_waiters.pop(request_id, None)
 
-    async def _try_lan_machine_ui(self, *, lan_ip: str, turn_on_off: int, request_id: str) -> bool:
-        """Attempt one LAN2LAN MachineUI command; returns False if fallback to cloud is safe."""
+    async def _try_lan_command(
+        self,
+        *,
+        lan_ip: str,
+        frame_builder: Any,
+        response_matcher: Any,
+        action_label: str,
+    ) -> bool:
+        """Attempt one LAN2LAN command; returns False if fallback to cloud is safe."""
         if not self.serial_number:
             return False
         session = async_get_clientsession(self.hass)
         jwt = await self.hass.async_add_executor_job(self.api.get_fresh_token)
         try:
-            used_auth = await async_send_lan_machine_ui(
+            used_auth = await async_send_lan_command(
                 session,
                 host=lan_ip,
                 serial_number=self.serial_number,
                 jwt=jwt,
-                turn_on_off=turn_on_off,
-                request_id=request_id,
+                frame_builder=frame_builder,
+                response_matcher=response_matcher,
+                on_status=self._apply_status_snapshot,
+                action_label=action_label,
                 preferred_auth=self._preferred_lan_auth,
             )
             self._preferred_lan_auth = used_auth
@@ -614,13 +644,15 @@ class DeLonghiMqttClient:
                 lambda: self.api.get_fresh_token(force_refresh=True)
             )
             try:
-                used_auth = await async_send_lan_machine_ui(
+                used_auth = await async_send_lan_command(
                     session,
                     host=lan_ip,
                     serial_number=self.serial_number,
                     jwt=fresh_jwt,
-                    turn_on_off=turn_on_off,
-                    request_id=request_id,
+                    frame_builder=frame_builder,
+                    response_matcher=response_matcher,
+                    on_status=self._apply_status_snapshot,
+                    action_label=action_label,
                     preferred_auth=self._preferred_lan_auth,
                 )
                 self._preferred_lan_auth = used_auth
@@ -632,9 +664,53 @@ class DeLonghiMqttClient:
             _LOGGER.debug("LAN2LAN unreachable (%s); falling back to cloud MQTT", err)
             return False
 
+    async def _async_dispatch_command(
+        self,
+        *,
+        request_id: str,
+        frame_builder: Any,
+        response_matcher: Any,
+        action_label: str,
+    ) -> str:
+        """Send one serialized command via local LAN2LAN first, falling back to AWS MQTT."""
+        lan_ip = self.data.get("status", {}).get("LanIpAddress")
+        if isinstance(lan_ip, str) and lan_ip:
+            try:
+                validate_lan_host(lan_ip)
+            except LanProtocolError as err:
+                _LOGGER.debug("Ignoring unsafe/non-local LanIpAddress (%s)", err)
+            else:
+                try:
+                    if await self._try_lan_command(
+                        lan_ip=lan_ip,
+                        frame_builder=frame_builder,
+                        response_matcher=response_matcher,
+                        action_label=action_label,
+                    ):
+                        _LOGGER.debug("%s succeeded via LAN2LAN", action_label)
+                        return "lan"
+                except (LanCommandRejectedError, LanUncertainOutcomeError) as err:
+                    raise HomeAssistantError(str(err)) from err
+
+        cloud_payload = frame_builder(None)
+        try:
+            await self.hass.async_add_executor_job(
+                lambda: self._send_cloud_command(
+                    payload_str=cloud_payload,
+                    request_id=request_id,
+                    response_parser=response_matcher,
+                    action_label=action_label,
+                )
+            )
+        except (LanCommandRejectedError, LanUncertainOutcomeError, RuntimeError) as err:
+            raise HomeAssistantError(str(err)) from err
+
+        _LOGGER.debug("%s succeeded via AWS cloud MQTT", action_label)
+        return "cloud"
+
     async def async_set_power(self, *, turn_on: bool) -> str:
         """Explicitly power machine ON (2) or OFF (1): prefer local LAN2LAN, fallback cloud MQTT."""
-        async with self._power_lock:
+        async with self._command_lock:
             status_doc = self.data.get("status", {})
             status_val = status_doc.get("Status")
             if isinstance(status_val, str) and status_val.casefold() in {
@@ -662,36 +738,115 @@ class DeLonghiMqttClient:
 
             turn_on_off = TURN_ON if turn_on else TURN_OFF
             request_id = generate_request_id()
-            lan_ip = status_doc.get("LanIpAddress")
+            return await self._async_dispatch_command(
+                request_id=request_id,
+                frame_builder=lambda conn_id: build_machine_ui_frame(
+                    turn_on_off=turn_on_off,
+                    request_id=request_id,
+                    connection_id=conn_id,
+                ),
+                response_matcher=lambda reply: parse_machine_ui_response(
+                    reply,
+                    expected_request_id=request_id,
+                    expected_turn_on_off=turn_on_off,
+                ),
+                action_label=f"power command (TurnOnOff={turn_on_off})",
+            )
 
-            if isinstance(lan_ip, str) and lan_ip:
-                try:
-                    validate_lan_host(lan_ip)
-                except LanProtocolError as err:
-                    _LOGGER.debug("Ignoring unsafe/non-local LanIpAddress (%s)", err)
-                else:
-                    try:
-                        if await self._try_lan_machine_ui(
-                            lan_ip=lan_ip,
-                            turn_on_off=turn_on_off,
-                            request_id=request_id,
-                        ):
-                            _LOGGER.debug("MachineUI TurnOnOff=%d succeeded via LAN2LAN", turn_on_off)
-                            return "lan"
-                    except (LanCommandRejectedError, LanUncertainOutcomeError) as err:
-                        raise HomeAssistantError(str(err)) from err
+    async def async_brew_beverage(
+        self,
+        *,
+        recipe: int | str,
+        water: int | None = None,
+        water_qty2: int | None = None,
+        milk: int | None = None,
+        aroma: int | None = None,
+        length_index: int | None = None,
+        profile_id: int = DEFAULT_BREW_PROFILE_ID,
+        custom: bool = False,
+        save: bool = False,
+    ) -> str:
+        """Validate safety/accessories and start brewing one beverage recipe."""
+        async with self._command_lock:
+            recipe_id = resolve_recipe_id(self.model, recipe)
+            if recipe_id is None:
+                raise HomeAssistantError(f"Unknown recipe: {recipe!r}")
 
+            spec = get_recipe_spec(self.model, recipe_id)
             try:
-                await self.hass.async_add_executor_job(
-                    self.send_cloud_machine_ui,
-                    turn_on_off,
-                    request_id,
-                )
-            except (LanCommandRejectedError, LanUncertainOutcomeError, RuntimeError) as err:
+                validate_brew_preconditions(self.data.get("status"), spec=spec)
+                overrides = {
+                    key: val
+                    for key, val in (
+                        ("Water", water),
+                        ("WaterQty2", water_qty2),
+                        ("MilkQty", milk),
+                        ("Aroma", aroma),
+                        ("LengthIndex", length_index),
+                    )
+                    if val is not None
+                }
+                beverage_params = build_beverage_parameters(spec, overrides=overrides)
+            except ValueError as err:
                 raise HomeAssistantError(str(err)) from err
 
-            _LOGGER.debug("MachineUI TurnOnOff=%d succeeded via AWS cloud MQTT", turn_on_off)
-            return "cloud"
+            request_id = generate_request_id()
+            return await self._async_dispatch_command(
+                request_id=request_id,
+                frame_builder=lambda conn_id: build_beverage_request_frame(
+                    recipe_id=recipe_id,
+                    request_id=request_id,
+                    profile_id=profile_id,
+                    custom=custom,
+                    save=save,
+                    stop_step=0,
+                    stop_brew=False,
+                    beverage_parameters=beverage_params,
+                    connection_id=conn_id,
+                ),
+                response_matcher=lambda reply: parse_beverage_request_response(
+                    reply,
+                    expected_request_id=request_id,
+                ),
+                action_label=f"brew command (RecipeId={recipe_id})",
+            )
+
+    async def async_stop_brew(
+        self,
+        *,
+        recipe: int | str = 1,
+        profile_id: int = DEFAULT_BREW_PROFILE_ID,
+    ) -> str:
+        """Send an explicit StopBrew=true BeverageRequest."""
+        async with self._command_lock:
+            status_val = self.data.get("status", {}).get("Status")
+            if isinstance(status_val, str) and status_val.casefold() == "standby":
+                raise HomeAssistantError("Machine is in Standby; no active brew to stop.")
+
+            recipe_id = resolve_recipe_id(self.model, recipe)
+            if recipe_id is None:
+                recipe_id = 1
+
+            request_id = generate_request_id()
+            return await self._async_dispatch_command(
+                request_id=request_id,
+                frame_builder=lambda conn_id: build_beverage_request_frame(
+                    recipe_id=recipe_id,
+                    request_id=request_id,
+                    profile_id=profile_id,
+                    custom=False,
+                    save=False,
+                    stop_step=0,
+                    stop_brew=True,
+                    beverage_parameters={},
+                    connection_id=conn_id,
+                ),
+                response_matcher=lambda reply: parse_beverage_request_response(
+                    reply,
+                    expected_request_id=request_id,
+                ),
+                action_label=f"stop brew command (RecipeId={recipe_id})",
+            )
 
     @callback
     def _schedule_reconnect_on_loop(self, delay_override: int | None = None) -> None:
@@ -751,6 +906,33 @@ SERVICE_BLE_PAIR_SCHEMA = vol.Schema(
     }
 )
 
+SERVICE_BREW_SCHEMA = vol.Schema(
+    {
+        vol.Required("recipe"): vol.Any(cv.positive_int, cv.string),
+        vol.Optional("water"): vol.Coerce(int),
+        vol.Optional("water_qty2"): vol.Coerce(int),
+        vol.Optional("milk"): vol.Coerce(int),
+        vol.Optional("aroma"): vol.Coerce(int),
+        vol.Optional("length_index"): vol.Coerce(int),
+        vol.Optional("profile_id", default=DEFAULT_BREW_PROFILE_ID): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=6)
+        ),
+        vol.Optional("custom", default=False): cv.boolean,
+        vol.Optional("save", default=False): cv.boolean,
+        vol.Optional("machine_name"): cv.string,
+    }
+)
+
+SERVICE_STOP_BREW_SCHEMA = vol.Schema(
+    {
+        vol.Optional("recipe", default=1): vol.Any(vol.Coerce(int), cv.string),
+        vol.Optional("profile_id", default=DEFAULT_BREW_PROFILE_ID): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=6)
+        ),
+        vol.Optional("machine_name"): cv.string,
+    }
+)
+
 
 def _first_api(hass: HomeAssistant) -> DeLonghiAPI | None:
     for entry_data in hass.data.get(DOMAIN, {}).values():
@@ -758,6 +940,52 @@ def _first_api(hass: HomeAssistant) -> DeLonghiAPI | None:
         if api is not None:
             return api
     return None
+
+
+def _resolve_mqtt_client(hass: HomeAssistant, machine_name: str | None = None) -> DeLonghiMqttClient:
+    """Resolve target DeLonghiMqttClient for brew/stop_brew service calls."""
+    entries = list(hass.data.get(DOMAIN, {}).values())
+    clients = [entry["mqtt"] for entry in entries if entry.get("mqtt") is not None]
+    if not clients:
+        raise HomeAssistantError("No De'Longhi Coffee Lounge machine configured.")
+
+    if machine_name:
+        target_norm = machine_name.strip().casefold()
+        for client in clients:
+            if client.machine_name.casefold() == target_norm:
+                return client
+            if client.serial_number and client.serial_number.casefold() == target_norm:
+                return client
+        raise HomeAssistantError(f"Unknown De'Longhi machine: {machine_name}")
+
+    if len(clients) > 1:
+        raise HomeAssistantError(
+            "Multiple De'Longhi machines configured; specify machine_name in the service call."
+        )
+    return clients[0]
+
+
+async def _handle_brew(hass: HomeAssistant, call: ServiceCall) -> None:
+    mqtt_client = _resolve_mqtt_client(hass, call.data.get("machine_name"))
+    await mqtt_client.async_brew_beverage(
+        recipe=call.data["recipe"],
+        water=call.data.get("water"),
+        water_qty2=call.data.get("water_qty2"),
+        milk=call.data.get("milk"),
+        aroma=call.data.get("aroma"),
+        length_index=call.data.get("length_index"),
+        profile_id=call.data.get("profile_id", DEFAULT_BREW_PROFILE_ID),
+        custom=call.data.get("custom", False),
+        save=call.data.get("save", False),
+    )
+
+
+async def _handle_stop_brew(hass: HomeAssistant, call: ServiceCall) -> None:
+    mqtt_client = _resolve_mqtt_client(hass, call.data.get("machine_name"))
+    await mqtt_client.async_stop_brew(
+        recipe=call.data.get("recipe", 1),
+        profile_id=call.data.get("profile_id", DEFAULT_BREW_PROFILE_ID),
+    )
 
 
 async def _handle_ble_pair(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -917,6 +1145,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         api,
         machine_name,
         serial_number=device_info.get("serialNumber") or entry.data.get(CONF_SERIAL_NUMBER),
+        model=device_info.get("machineModel") or entry.data.get(CONF_MODEL),
         enable_statistics=enable_stats,
         on_auth_failed=_on_auth_failed,
     )
@@ -969,6 +1198,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             schema=SERVICE_BLE_PAIR_SCHEMA,
         )
 
+    if not hass.services.has_service(DOMAIN, SERVICE_BREW):
+        async def _service_brew(call: ServiceCall) -> None:
+            await _handle_brew(hass, call)
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_BREW,
+            _service_brew,
+            schema=SERVICE_BREW_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_STOP_BREW):
+        async def _service_stop_brew(call: ServiceCall) -> None:
+            await _handle_stop_brew(hass, call)
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_STOP_BREW,
+            _service_stop_brew,
+            schema=SERVICE_STOP_BREW_SCHEMA,
+        )
+
     return True
 
 
@@ -979,5 +1230,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data = hass.data[DOMAIN].pop(entry.entry_id)
         await data["mqtt"].async_stop()
         if not hass.data.get(DOMAIN):
-            hass.services.async_remove(DOMAIN, SERVICE_BLE_PAIR)
+            for service_name in (SERVICE_BLE_PAIR, SERVICE_BREW, SERVICE_STOP_BREW):
+                hass.services.async_remove(DOMAIN, service_name)
     return unload_ok

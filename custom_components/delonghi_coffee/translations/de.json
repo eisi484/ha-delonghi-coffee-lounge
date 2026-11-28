@@ -476,6 +476,70 @@
           "description": "Optional: Passwort deines WLANs."
         }
       }
+    },
+    "brew": {
+      "name": "Getränk zubereiten",
+      "description": "Startet eine Getränkezubereitung im Idle-Zustand nach Prüfung von Alarmen und montiertem Zubehör (lokal über LAN2LAN mit AWS-MQTT-Fallback).",
+      "fields": {
+        "recipe": {
+          "name": "Rezept",
+          "description": "Rezeptname (z. B. Espresso, Cappuccino, Long) oder numerische RecipeId (z. B. 1)."
+        },
+        "water": {
+          "name": "Kaffee-Wassermenge",
+          "description": "Optionale Wassermenge innerhalb des zulässigen Rezept-Bereichs."
+        },
+        "water_qty2": {
+          "name": "Heißwasser-Menge",
+          "description": "Optionale zweite Wassermenge (Americano, Verlängerter, Heißwasser, Tee)."
+        },
+        "milk": {
+          "name": "Milchmenge",
+          "description": "Optionale Milchmenge für Milchgetränke (erfordert montierte Milchkaraffe)."
+        },
+        "aroma": {
+          "name": "Aroma",
+          "description": "Optionale Aromastärke (0 = Kaffeepulver, bis 5 oder 6 je nach Rezept)."
+        },
+        "length_index": {
+          "name": "Größenindex",
+          "description": "Optionaler Größenindex der Maschine (0 bis 4 je nach Rezept)."
+        },
+        "profile_id": {
+          "name": "Profil-ID",
+          "description": "Benutzerprofil auf der Maschine (1 bis 6)."
+        },
+        "custom": {
+          "name": "Benutzerdefiniertes Rezept",
+          "description": "Aktivieren für benutzerdefinierte Profil-Speicherplätze."
+        },
+        "save": {
+          "name": "Parameter speichern",
+          "description": "Überschriebene Parameter dauerhaft im Maschinenprofil speichern."
+        },
+        "machine_name": {
+          "name": "Maschinenname",
+          "description": "Optionaler Maschinenname oder Seriennummer bei mehreren Maschinen."
+        }
+      }
+    },
+    "stop_brew": {
+      "name": "Zubereitung stoppen",
+      "description": "Bricht eine laufende Getränkezubereitung ab (StopBrew=true).",
+      "fields": {
+        "recipe": {
+          "name": "Rezept",
+          "description": "Optionale Rezept-ID oder Rezeptname (Standard: 1)."
+        },
+        "profile_id": {
+          "name": "Profil-ID",
+          "description": "Benutzerprofil auf der Maschine (1 bis 6)."
+        },
+        "machine_name": {
+          "name": "Maschinenname",
+          "description": "Optionaler Maschinenname oder Seriennummer bei mehreren Maschinen."
+        }
+      }
     }
   }
 }

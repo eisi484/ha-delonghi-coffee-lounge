@@ -1,4 +1,4 @@
-"""Local /ws/lan2lan client and MachineUI protocol helpers for De'Longhi machines.
+"""Local /ws/lan2lan client and command protocol helpers for De'Longhi machines.
 
 Verified live against ECAM47080 (DLAWSAgent 1.0.9 / FWWiFi 1.1.25):
     - TLS WebSocket on port 443 at `/ws/lan2lan` (self-signed cert).
@@ -9,11 +9,18 @@ Verified live against ECAM47080 (DLAWSAgent 1.0.9 / FWWiFi 1.1.25):
     - `MachineUI` requires `"AppId": "MCL"`, `"TurnOnOff"` (`1` = standby/off,
       `2` = power on), integer `"ConnectionId"`, and non-empty string `"RequestId"`.
       Replies arrive as `{"Message": "MachineUIResponse", "Response": "OK", ...}`.
+    - `BeverageRequest` brews or aborts drinks via `"RecipeId"`, `"BeverageId"`,
+      `"ProfileId"`, `"Custom"`, `"Save"`, `"StopStep"`, `"StopBrew"`, and
+      `"beverageParameters"`. Replies arrive as `BeverageRequestResponse`,
+      accompanied by unsolicited `StatusService` frames whose `"Response"`
+      field is a JSON-encoded `MachineStatus` snapshot string.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+import inspect
 import ipaddress
 import json
 import secrets
@@ -21,7 +28,17 @@ import ssl
 import string
 from typing import Any
 
-from .const import COMMAND_APP_ID, TURN_OFF, TURN_ON
+from .const import (
+    COMMAND_APP_ID,
+    DEFAULT_BREW_PROFILE_ID,
+    MSG_BEVERAGE_REQUEST,
+    MSG_BEVERAGE_REQUEST_RESPONSE,
+    MSG_MACHINE_UI,
+    MSG_MACHINE_UI_RESPONSE,
+    MSG_STATUS_SERVICE,
+    TURN_OFF,
+    TURN_ON,
+)
 from .redact import get_logger, sanitize_text
 
 _LOGGER = get_logger(__name__)
@@ -29,8 +46,6 @@ _LOGGER = get_logger(__name__)
 LAN_WS_PORT = 443
 LAN_WS_PATH = "/ws/lan2lan"
 LAN_AUTH_MESSAGES: tuple[str, ...] = ("auth", "AUTH")
-MSG_MACHINE_UI = "MachineUI"
-MSG_MACHINE_UI_RESPONSE = "MachineUIResponse"
 
 _VALID_TURN_MODES = frozenset({TURN_OFF, TURN_ON})
 _ALNUM = string.ascii_letters + string.digits
@@ -109,6 +124,22 @@ def build_auth_frame(*, serial_number: str, jwt: str, message: str = "auth") -> 
     )
 
 
+def _serialize_command_frame(
+    body: dict[str, Any],
+    *,
+    request_id: str,
+    connection_id: int | None = None,
+) -> str:
+    """Validate RequestId/ConnectionId and serialize one command payload."""
+    if not isinstance(request_id, str) or not request_id:
+        raise LanProtocolError("RequestId must be a non-empty string")
+    if connection_id is not None:
+        if not isinstance(connection_id, int) or isinstance(connection_id, bool):
+            raise LanProtocolError(f"Invalid ConnectionId: {connection_id!r}")
+        body["ConnectionId"] = connection_id
+    return json.dumps(body, separators=(",", ":"))
+
+
 def build_machine_ui_frame(
     *,
     turn_on_off: int,
@@ -118,20 +149,73 @@ def build_machine_ui_frame(
     """Serialize a `MachineUI` power command for LAN2LAN or AWS IoT MQTT."""
     if turn_on_off not in _VALID_TURN_MODES or isinstance(turn_on_off, bool):
         raise LanProtocolError(f"Invalid TurnOnOff mode: {turn_on_off!r}")
-    if not isinstance(request_id, str) or not request_id:
-        raise LanProtocolError("RequestId must be a non-empty string")
+    return _serialize_command_frame(
+        {
+            "AppId": COMMAND_APP_ID,
+            "Message": MSG_MACHINE_UI,
+            "TurnOnOff": turn_on_off,
+            "RequestId": request_id,
+        },
+        request_id=request_id,
+        connection_id=connection_id,
+    )
 
-    body: dict[str, Any] = {
-        "AppId": COMMAND_APP_ID,
-        "Message": MSG_MACHINE_UI,
-        "TurnOnOff": turn_on_off,
-        "RequestId": request_id,
-    }
-    if connection_id is not None:
-        if not isinstance(connection_id, int) or isinstance(connection_id, bool):
-            raise LanProtocolError(f"Invalid ConnectionId: {connection_id!r}")
-        body["ConnectionId"] = connection_id
-    return json.dumps(body, separators=(",", ":"))
+
+def build_beverage_request_frame(
+    *,
+    recipe_id: int,
+    request_id: str,
+    profile_id: int = DEFAULT_BREW_PROFILE_ID,
+    beverage_id: int | None = None,
+    custom: bool = False,
+    save: bool = False,
+    stop_step: int = 0,
+    stop_brew: bool = False,
+    beverage_parameters: dict[str, int] | None = None,
+    connection_id: int | None = None,
+) -> str:
+    """Serialize a `BeverageRequest` brew or stop command for LAN2LAN or MQTT."""
+    if not isinstance(recipe_id, int) or isinstance(recipe_id, bool) or recipe_id < 0:
+        raise LanProtocolError(f"Invalid RecipeId: {recipe_id!r}")
+    if not isinstance(profile_id, int) or isinstance(profile_id, bool) or profile_id < 0:
+        raise LanProtocolError(f"Invalid ProfileId: {profile_id!r}")
+    bev_id = recipe_id if beverage_id is None else beverage_id
+    if not isinstance(bev_id, int) or isinstance(bev_id, bool) or bev_id < 0:
+        raise LanProtocolError(f"Invalid BeverageId: {bev_id!r}")
+    if not isinstance(stop_step, int) or isinstance(stop_step, bool) or stop_step < 0:
+        raise LanProtocolError(f"Invalid StopStep: {stop_step!r}")
+    for flag_name, flag_val in (("Custom", custom), ("Save", save), ("StopBrew", stop_brew)):
+        if not isinstance(flag_val, bool):
+            raise LanProtocolError(f"Invalid {flag_name} flag: {flag_val!r}")
+
+    clean_params: dict[str, int] = {}
+    if beverage_parameters is not None:
+        if not isinstance(beverage_parameters, dict):
+            raise LanProtocolError("beverageParameters must be a mapping")
+        for key, val in beverage_parameters.items():
+            if not isinstance(key, str) or not key:
+                raise LanProtocolError(f"Invalid beverageParameters key: {key!r}")
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                raise LanProtocolError(f"Invalid beverageParameters[{key!r}] value: {val!r}")
+            clean_params[key] = val
+
+    return _serialize_command_frame(
+        {
+            "AppId": COMMAND_APP_ID,
+            "Message": MSG_BEVERAGE_REQUEST,
+            "RequestId": request_id,
+            "RecipeId": recipe_id,
+            "BeverageId": bev_id,
+            "ProfileId": profile_id,
+            "Custom": custom,
+            "Save": save,
+            "StopStep": stop_step,
+            "StopBrew": stop_brew,
+            "beverageParameters": clean_params,
+        },
+        request_id=request_id,
+        connection_id=connection_id,
+    )
 
 
 def parse_lan_message(raw: str | bytes) -> dict[str, Any]:
@@ -159,6 +243,14 @@ def parse_auth_response(payload: dict[str, Any]) -> int:
     return conn_id
 
 
+def _check_response_status(payload: dict[str, Any], *, action_label: str) -> None:
+    """Raise LanCommandRejectedError when Response != 'OK'."""
+    if payload.get("Response") != "OK":
+        reason = payload.get("ErrorDescription") or payload.get("Reason") or payload.get("Response")
+        clean_reason = sanitize_text(str(reason))[:120]
+        raise LanCommandRejectedError(f"Machine rejected {action_label}: {clean_reason}")
+
+
 def parse_machine_ui_response(
     payload: dict[str, Any],
     *,
@@ -180,10 +272,38 @@ def parse_machine_ui_response(
         return False
     if expected_turn_on_off is not None and payload.get("TurnOnOff") not in (None, expected_turn_on_off):
         return False
-    if payload.get("Response") != "OK":
-        reason = payload.get("ErrorDescription") or payload.get("Reason") or payload.get("Response")
-        raise LanCommandRejectedError(f"Machine rejected power command: {str(reason)[:120]}")
+    _check_response_status(payload, action_label="power command")
     return True
+
+
+def parse_beverage_request_response(
+    payload: dict[str, Any],
+    *,
+    expected_request_id: str,
+) -> bool:
+    """Inspect one frame for matching BeverageRequestResponse."""
+    if payload.get("Message") != MSG_BEVERAGE_REQUEST_RESPONSE:
+        return False
+    if str(payload.get("RequestId", "")) != expected_request_id:
+        return False
+    _check_response_status(payload, action_label="beverage command")
+    return True
+
+
+def parse_status_service(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Decode unsolicited `StatusService` frames carrying a JSON status snapshot string."""
+    if payload.get("Message") != MSG_STATUS_SERVICE:
+        return None
+    raw = payload.get("Response")
+    if isinstance(raw, dict):
+        return dict(raw)
+    if not isinstance(raw, str):
+        return None
+    try:
+        decoded = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return decoded if isinstance(decoded, dict) else None
 
 
 def _build_trust_all_ssl_context() -> ssl.SSLContext:
@@ -207,21 +327,24 @@ def _auth_order(preferred_auth: str | None) -> tuple[str, ...]:
     return LAN_AUTH_MESSAGES
 
 
-async def async_send_lan_machine_ui(
+async def async_send_lan_command(
     session: Any,
     *,
     host: str,
     serial_number: str,
     jwt: str,
-    turn_on_off: int,
-    request_id: str,
+    frame_builder: Callable[[int], str],
+    response_matcher: Callable[[dict[str, Any]], bool],
+    on_status: Callable[[dict[str, Any]], Any] | None = None,
+    action_label: str = "command",
     preferred_auth: str | None = None,
     timeout: float = 8.0,
 ) -> str:
-    """Authenticate over `/ws/lan2lan`, send one MachineUI frame, await OK reply.
+    """Authenticate over `/ws/lan2lan`, send one command frame, and await reply.
 
-    Never sends WebSocket PING frames (`heartbeat=None`) and never retries a
-    command after dispatch. Returns the `auth`/`AUTH` spelling that succeeded.
+    Forwards unsolicited `StatusService` frames to `on_status`, never sends WS PING
+    frames (`heartbeat=None`), and never retries after the command frame is sent.
+    Returns the `auth`/`AUTH` spelling that succeeded.
     """
     import aiohttp
 
@@ -248,11 +371,7 @@ async def async_send_lan_machine_ui(
             auth_payload = parse_lan_message(auth_raw.data)
             conn_id = parse_auth_response(auth_payload)
 
-            cmd_frame = build_machine_ui_frame(
-                turn_on_off=turn_on_off,
-                request_id=request_id,
-                connection_id=conn_id,
-            )
+            cmd_frame = frame_builder(conn_id)
             await ws.send_str(cmd_frame)
 
             # Command is now on the wire: any subsequent transport failure
@@ -264,12 +383,12 @@ async def async_send_lan_machine_ui(
                     remaining = deadline - loop.time()
                     if remaining <= 0:
                         raise LanUncertainOutcomeError(
-                            "LAN power command sent, but MachineUIResponse timed out; check appliance before retrying."
+                            f"LAN {action_label} sent, but response timed out; check appliance before retrying."
                         )
                     msg = await asyncio.wait_for(ws.receive(), timeout=remaining)
                     if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
                         raise LanUncertainOutcomeError(
-                            "LAN connection closed after sending power command; check appliance before retrying."
+                            f"LAN connection closed after sending {action_label}; check appliance before retrying."
                         )
                     if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
                         continue
@@ -278,15 +397,21 @@ async def async_send_lan_machine_ui(
                     except LanProtocolError as err:
                         _LOGGER.debug("Ignoring malformed LAN frame while awaiting reply: %s", err)
                         continue
-                    if parse_machine_ui_response(
-                        reply,
-                        expected_request_id=request_id,
-                        expected_turn_on_off=turn_on_off,
-                    ):
+                    status_update = parse_status_service(reply)
+                    if status_update is not None:
+                        if on_status is not None:
+                            try:
+                                result = on_status(status_update)
+                                if inspect.isawaitable(result):
+                                    await result
+                            except Exception as err:  # noqa: BLE001
+                                _LOGGER.debug("Ignoring StatusService callback failure: %s", err)
+                        continue
+                    if response_matcher(reply):
                         return auth_msg
             except (aiohttp.ClientError, TimeoutError, OSError) as err:
                 raise LanUncertainOutcomeError(
-                    sanitize_text(f"LAN reply failed after sending power command: {err}")
+                    sanitize_text(f"LAN reply failed after sending {action_label}: {err}")
                 ) from None
 
         except LanAuthRejectedError as err:
@@ -305,3 +430,86 @@ async def async_send_lan_machine_ui(
 
     assert last_auth_err is not None
     raise last_auth_err
+
+
+async def async_send_lan_machine_ui(
+    session: Any,
+    *,
+    host: str,
+    serial_number: str,
+    jwt: str,
+    turn_on_off: int,
+    request_id: str,
+    on_status: Callable[[dict[str, Any]], Any] | None = None,
+    preferred_auth: str | None = None,
+    timeout: float = 8.0,
+) -> str:
+    """Authenticate over `/ws/lan2lan`, send one MachineUI frame, await OK reply."""
+    return await async_send_lan_command(
+        session,
+        host=host,
+        serial_number=serial_number,
+        jwt=jwt,
+        frame_builder=lambda conn_id: build_machine_ui_frame(
+            turn_on_off=turn_on_off,
+            request_id=request_id,
+            connection_id=conn_id,
+        ),
+        response_matcher=lambda reply: parse_machine_ui_response(
+            reply,
+            expected_request_id=request_id,
+            expected_turn_on_off=turn_on_off,
+        ),
+        on_status=on_status,
+        action_label="power command",
+        preferred_auth=preferred_auth,
+        timeout=timeout,
+    )
+
+
+async def async_send_lan_beverage_request(
+    session: Any,
+    *,
+    host: str,
+    serial_number: str,
+    jwt: str,
+    recipe_id: int,
+    request_id: str,
+    profile_id: int = DEFAULT_BREW_PROFILE_ID,
+    beverage_id: int | None = None,
+    custom: bool = False,
+    save: bool = False,
+    stop_step: int = 0,
+    stop_brew: bool = False,
+    beverage_parameters: dict[str, int] | None = None,
+    on_status: Callable[[dict[str, Any]], Any] | None = None,
+    preferred_auth: str | None = None,
+    timeout: float = 8.0,
+) -> str:
+    """Authenticate over `/ws/lan2lan`, send one BeverageRequest, await OK reply."""
+    return await async_send_lan_command(
+        session,
+        host=host,
+        serial_number=serial_number,
+        jwt=jwt,
+        frame_builder=lambda conn_id: build_beverage_request_frame(
+            recipe_id=recipe_id,
+            request_id=request_id,
+            profile_id=profile_id,
+            beverage_id=beverage_id,
+            custom=custom,
+            save=save,
+            stop_step=stop_step,
+            stop_brew=stop_brew,
+            beverage_parameters=beverage_parameters,
+            connection_id=conn_id,
+        ),
+        response_matcher=lambda reply: parse_beverage_request_response(
+            reply,
+            expected_request_id=request_id,
+        ),
+        on_status=on_status,
+        action_label="beverage command",
+        preferred_auth=preferred_auth,
+        timeout=timeout,
+    )

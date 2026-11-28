@@ -85,3 +85,63 @@ class TestStatistics(unittest.TestCase):
         self.assertEqual(stats_mod.recipe_display_name("ECAM47080", 230), "Custom 1")
         self.assertIsNone(stats_mod.recipe_translation_key("ECAM47080", 999))
         self.assertIsNone(stats_mod.recipe_translation_key("ECAM63070", 3))
+
+    def test_recipe_lookup_parameters_and_preconditions(self) -> None:
+        self.assertEqual(stats_mod.resolve_recipe_id("ECAM47080", 1), 1)
+        self.assertEqual(stats_mod.resolve_recipe_id("ECAM47080", "Espresso"), 1)
+        self.assertEqual(stats_mod.resolve_recipe_id("ECAM47080", "caffe latte"), 9)
+        self.assertEqual(stats_mod.resolve_recipe_id("ECAM47080", "2x_espresso"), 4)
+        self.assertIsNone(stats_mod.resolve_recipe_id("ECAM47080", "nonexistent_drink"))
+        self.assertIsNone(stats_mod.resolve_recipe_id("ECAM63070", "Espresso"))
+
+        esp_spec = stats_mod.get_recipe_spec("ECAM47080", 1)
+        self.assertIsNotNone(esp_spec)
+        self.assertEqual(stats_mod.build_beverage_parameters(esp_spec), {"Water": 40, "Aroma": 4})
+        self.assertEqual(
+            stats_mod.build_beverage_parameters(esp_spec, overrides={"Water": 55, "Aroma": 0}),
+            {"Water": 55, "Aroma": 0},
+        )
+        with self.assertRaises(ValueError):
+            stats_mod.build_beverage_parameters(esp_spec, overrides={"Water": 10})
+        with self.assertRaises(ValueError):
+            stats_mod.build_beverage_parameters(esp_spec, overrides={"MilkQty": 100})
+
+        idle_status = {
+            "Status": "Idle",
+            "alarms": {"TankLevel": False, "Waste": False, "Descale": True},
+            "peripherals": {"WaterTankLow": False},
+            "accessories": {"None": True, "IDFHot": False, "IDFCold": False, "Water": False},
+        }
+        stats_mod.validate_brew_preconditions(idle_status, spec=esp_spec)
+
+        with self.assertRaises(ValueError):
+            stats_mod.validate_brew_preconditions({**idle_status, "Status": "Standby"}, spec=esp_spec)
+        with self.assertRaises(ValueError):
+            stats_mod.validate_brew_preconditions(
+                {**idle_status, "alarms": {"TankLevel": True}},
+                spec=esp_spec,
+            )
+
+        cap_spec = stats_mod.get_recipe_spec("ECAM47080", 7)
+        with self.assertRaises(ValueError):
+            stats_mod.validate_brew_preconditions(idle_status, spec=cap_spec)
+        stats_mod.validate_brew_preconditions(
+            {**idle_status, "accessories": {"IDFHot": True}},
+            spec=cap_spec,
+        )
+
+        iced_cap_spec = stats_mod.get_recipe_spec("ECAM47080", 51)
+        with self.assertRaises(ValueError):
+            stats_mod.validate_brew_preconditions(idle_status, spec=iced_cap_spec)
+        stats_mod.validate_brew_preconditions(
+            {**idle_status, "accessories": {"IDFCold": True}},
+            spec=iced_cap_spec,
+        )
+
+        hot_water_spec = stats_mod.get_recipe_spec("ECAM47080", 16)
+        with self.assertRaises(ValueError):
+            stats_mod.validate_brew_preconditions(idle_status, spec=hot_water_spec)
+        stats_mod.validate_brew_preconditions(
+            {**idle_status, "accessories": {"Water": True}},
+            spec=hot_water_spec,
+        )

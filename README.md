@@ -9,15 +9,16 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Donate PayPal](https://img.shields.io/badge/Donate-PayPal-0079C1.svg?logo=paypal)](https://paypal.me/eisi484)
 
-Custom integration for Home Assistant providing real-time AWS IoT Core shadow telemetry, brewing statistics, BLE pairing, and **verified local LAN2LAN + Cloud MQTT power control** for De'Longhi coffee machines using the **My Coffee Lounge** (Daedalus) platform — tested live on a **De'Longhi Eletta Ultra (`ECAM47080`)**.
+Custom integration for Home Assistant providing real-time AWS IoT Core shadow telemetry, brewing statistics, BLE pairing, and **verified local LAN2LAN + Cloud MQTT power & remote brew control** for De'Longhi coffee machines using the **My Coffee Lounge** (Daedalus) platform — tested live on a **De'Longhi Eletta Ultra (`ECAM47080`)**.
 
 > [!NOTE]
-> Telemetry is pushed via a persistent **AWS IoT Core MQTT5** connection (no polling delay). Power **ON / OFF** commands use **local `/ws/lan2lan` first** when the machine's LAN IP is reachable, and automatically fall back to **AWS IoT MQTT (`commands/request`)** with a 15-second message expiry. See [Protocol Notes](docs/PROTOCOL_NOTES.md) for hardware & protocol research details.
+> Telemetry is pushed via a persistent **AWS IoT Core MQTT5** connection (plus live `StatusService` WebSocket frames during active LAN commands — no polling delay). Power **ON / OFF** and **`brew` / `stop_brew`** commands use **local `/ws/lan2lan` first** when the machine's LAN IP is reachable, and automatically fall back to **AWS IoT MQTT (`commands/request`)** with a 15-second message expiry. See [Protocol Notes](docs/PROTOCOL_NOTES.md) for hardware & protocol research details.
 
 ---
 
 ## ✨ Features
 
+- ☕ **Verified Remote Brewing (`delonghi_coffee.brew` & `delonghi_coffee.stop_brew`, `v1.4.0`):** Start any of the **64** built-in Eletta Ultra recipes by name or ID (with optional `water`, `water_qty2`, `milk`, `aroma`, `length_index`, `profile_id`, `save`) or abort an active brew via local `/ws/lan2lan` first (cloud MQTT fallback), with pre-brew checks for `Idle` status, blocking alarms, safe parameter ranges, and required hot/cold milk carafe or hot-water spout accessories.
 - 🔌 **Verified Power Control (`switch.power`):** Explicit Power ON (`TurnOnOff: 2`) and Standby/OFF (`TurnOnOff: 1`) over local **`wss://<lan_ip>:443/ws/lan2lan`** with automatic **AWS IoT MQTT** fallback (`<machineName>/commands/request`, `MessageExpiryInterval = 15s`, reply check on `commands/response`, no blind retries or toggles).
 - ⚡ **Real-Time Telemetry (Push):** Immediate shadow updates via persistent AWS IoT MQTT5 push connection (`awscrt`).
 - 🔐 **Passwordless Session Rotation:** Authenticates once via Gigya (`EU`, `EU_US`, `CH` pools) and stores only `sessionToken` + `sessionSecret` (`accounts.getJWT`, 90-day JWT rotation) — your password is never persisted in Home Assistant.
@@ -104,9 +105,26 @@ When **Enable brewing statistics** is active on supported machines (including `E
 
 ---
 
-## 🔵 BLE Pairing Service
+## ☕ Brew & Services
 
-The integration provides `delonghi_coffee.ble_pair` to pair a new or Wi-Fi-reset machine over Bluetooth LE:
+### `delonghi_coffee.brew` & `delonghi_coffee.stop_brew`
+Starts or aborts a beverage on an `Idle` machine after verifying no blocking alarms are active and the required spout/milk carafe is attached (prefers local `/ws/lan2lan`, falls back to AWS IoT MQTT):
+
+```yaml
+service: delonghi_coffee.brew
+data:
+  recipe: Espresso
+  water: 40
+  aroma: 4
+```
+
+```yaml
+service: delonghi_coffee.stop_brew
+```
+
+### `delonghi_coffee.ble_pair`
+
+The integration also provides `delonghi_coffee.ble_pair` to pair a new or Wi-Fi-reset machine over Bluetooth LE:
 
 ```yaml
 service: delonghi_coffee.ble_pair

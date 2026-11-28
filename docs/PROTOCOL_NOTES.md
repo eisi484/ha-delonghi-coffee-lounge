@@ -32,8 +32,13 @@ Cross-checked with public community protocol research from `sk7n4k3d/delonghi-ha
     `ConnectionId` increments monotonically per ESP32 boot (`1`, `2`, `3`, ...).
 - **WebSocket-level `PING` (`0x9`) drops the socket:**
   - Sending a WebSocket PING control frame causes the ESP32 server to close the TCP/TLS connection immediately (`EOFError` / hangup). Any client (`aiohttp`) connecting to `/ws/lan2lan` must disable automatic WebSocket heartbeats (`heartbeat=None`).
-- **No unsolicited status pushes:**
-  - Keeping an authenticated `/ws/lan2lan` socket open across `Standby -> Initialization -> Busy` emits **zero** broadcast frames. `/ws/lan2lan` is strictly a per-client command/response channel, not a telemetry stream.
+- **Passive idle sockets vs. active `StatusService` pushes:**
+  - Keeping an idle `/ws/lan2lan` socket open passively across `Standby -> Initialization -> Busy` emits **zero** broadcast frames.
+  - During an **active command** on `/ws/lan2lan` (verified live on `BeverageRequest`), `DLAWSAgent` *does* emit unsolicited **`StatusService`** frames alongside the command reply:
+    ```json
+    {"Message": "StatusService", "Response": "{\"CurrMode\":7,\"CurrFuncProgress\":4,\"ExitBeverageWithError\":false,\"BeverageDispensing\":0,\"accessories\":{\"None\":true,...},\"peripherals\":{\"Switch\":false,...},\"alarms\":{\"TankLevel\":false,...},\"StepDescr\":\"Grinding\",\"Status\":\"Busy\"}"}
+    ```
+    Note that `"Response"` inside `StatusService` is a **JSON-encoded string** matching `MachineStatus.reported` (not a nested JSON object). `lan.py` decodes this via `parse_status_service()` and immediately dispatches it into `self.data["status"]`.
 - **No read-only status/telemetry queries:**
   - Probing 63 read-only/diagnostic message names (including all AWS IoT shadow names `MachineStatus`, `MachineCapabilities`, `MachineSettings`, `BrewingStatisticsTotals`, `BeanSystems`, `Schedules`, plus `PING`/`ping`, `Heartbeat`, `KeepAlive`, `GetStatus`/`status`, `GetShadow`, `Subscribe`, `Hello`, `Info`, `Version`, `Diag`, `Monitor`, `MonitorParameter*`, `GetBeverages`, `GetProfiles`, `GetAlarms`, `Telemetry`, `Echo`, and `AppId: "MCL"` variants) all returned:
     ```json
@@ -96,40 +101,71 @@ Both explicit power states were verified end-to-end on the `ECAM47080`:
 
 ---
 
-## 6. Future Work (`My Coffee Lounge 1.5.0` `libapp.so` Findings — Unverified Live)
+## 6. Remote Brewing (`BeverageRequest`) — Live Verified (`v1.4.0`)
 
-Static string inspection of `com.delonghigroup.daedalus` v1.5.0 (build 318) `libapp.so` recovered additional candidate protocol structures (not yet tested live against `ECAM47080`):
+Verified live on `ECAM47080` (`wss://<lan_ip>:443/ws/lan2lan`, machine `Idle`, Espresso `RecipeId: 1`):
 
-- **`BeverageRequest` (remote brewing / stop flags):**
+- **Brew request (`LAN2LAN` omits nothing; Cloud MQTT omits `ConnectionId`):**
   ```json
   {
     "AppId": "MCL",
     "Message": "BeverageRequest",
-    "RequestId": "<str>",
-    "RecipeId": 0,
+    "RequestId": "<alnum>",
+    "RecipeId": 1,
+    "BeverageId": 1,
     "ProfileId": 1,
-    "BeverageId": 0,
-    "beverageParameters": {
-      "size": "size_step_medium",
-      "MilkQty": 0,
-      "WaterQty2": 0,
-      "CoffeeTemperature": 1,
-      "Granulometry": 8
-    },
     "Custom": false,
     "Save": false,
     "StopStep": 0,
-    "StopBrew": false
+    "StopBrew": false,
+    "beverageParameters": {"Water": 40, "Aroma": 4},
+    "ConnectionId": 1
   }
   ```
-  `size` variants found in `libapp.so`: `size_step_small`, `size_step_medium`, `size_step_large`, `size_step_extra_large`. Live capture is still needed to establish valid `RecipeId`/`BeverageId` pairs and step/quantity units on `ECAM47080`.
-- **Other `libapp.so` command strings (untested on `ECAM47080`):** `ServiceRequest`, `ResetRecipeRequest`, `SetCustomRecipe` / `SetCustomRecipeRequest`, `SetProfileRecipe` / `SetProfileRecipeRequest`, `WriteUserProfileRequest` / `DeleteUserProfileRequest`.
-- **Cloud environment note:** Static strings also list fallback EU/US IoT Core hosts and REST API stages (`dlg-qlt`, `dlg-dev`), though `ECAM47080` EU production traffic uses `8q8c9xktb0...` and `a2612mo23mfrw1-ats...`.
-- **Warning against static-only inversions:** Some static notes from `libapp.so` list `TurnOnOff: 1` as ON and `2` as OFF; live `ECAM47080` execution proves **`1 = OFF (Standby)`** and **`2 = ON (Warm-up)`**. Always verify state transitions against live telemetry before shipping new active commands.
+- **Observed `OK` response + immediate machine transition:**
+  ```json
+  {
+    "Message": "BeverageRequestResponse",
+    "Response": "OK",
+    "OperationId": 1,
+    "AppId": "MCL",
+    "RequestId": "<alnum>",
+    "ProfileId": 1,
+    "RecipeId": 1,
+    "ErrorDescription": ""
+  }
+  ```
+  Followed immediately by a `StatusService` frame reporting `"StepDescr": "Grinding"` and `"Status": "Busy"` while `MachineStatus` on AWS IoT transitioned simultaneously.
+- **Observed `KO` rejection (e.g. `StopBrew: true` while in `Standby`):**
+  ```json
+  {
+    "Message": "BeverageRequestResponse",
+    "Response": "KO",
+    "AppId": "MCL",
+    "RequestId": "<alnum>",
+    "ProfileId": 1,
+    "RecipeId": 1,
+    "ErrorDescription": "generic alarm"
+  }
+  ```
+- **Accessory & parameter constraints (`ContentStack SKU 0132250242`):**
+  - Recipes without `Accessory` brew via the standard coffee spout (`None` or any state).
+  - `Accessory = 1` (`16` Hot Water, `22` Tea) requires `accessories.Water == true` (`WaterSpout`).
+  - `Accessory = 2` (Hot Milk / LatteCrema Hot recipes) requires `accessories.IDFHot == true`.
+  - `Accessory = 6` (Cold Milk / Iced / Cold Brew Milk recipes) requires `accessories.IDFCold == true`.
+  - All 64 built-in `ECAM47080` default values (`Water`, `WaterQty2`, `MilkQty`, `Aroma`) and safe min/max bounds are enforced in `statistics.py` (`ELETTA_ULTRA_RECIPE_SPECS`) before dispatching `BeverageRequest`.
 
 ---
 
-## 7. Verified `ECAM47080` (`SKU 0132250242`) Drink ID Catalog
+## 7. Unverified App Protocol Strings (`My Coffee Lounge 1.5.0` `libapp.so`)
+
+- **Untested on `ECAM47080`:** `ServiceRequest`, `ResetRecipeRequest`, `SetCustomRecipe` / `SetCustomRecipeRequest`, `SetProfileRecipe` / `SetProfileRecipeRequest`, `WriteUserProfileRequest` / `DeleteUserProfileRequest`.
+- **Cloud environment note:** Static strings also list fallback EU/US IoT Core hosts and REST API stages (`dlg-qlt`, `dlg-dev`), though `ECAM47080` EU production traffic uses `8q8c9xktb0...` and `a2612mo23mfrw1-ats...`.
+- **Warning against static-only inversions:** Static notes from `libapp.so` sometimes listed `TurnOnOff: 1` as ON and `2` as OFF; live `ECAM47080` execution proves **`1 = OFF (Standby)`** and **`2 = ON (Warm-up)`**. Always verify state transitions against live telemetry before shipping new active commands.
+
+---
+
+## 8. Verified `ECAM47080` (`SKU 0132250242`) Drink ID Catalog
 
 Cross-referencing the live `DrinkVisibility` + `BrewingStatisticsTotals.Recipes` shadows with De'Longhi's public ContentStack `prod_drink` CMS entries for `ECAM47080` (`0132250242`) confirms all **70** recipe IDs (`64` built-in drinks + `6` custom slots `230–235`; see `statistics.py` for the full dictionary):
 
