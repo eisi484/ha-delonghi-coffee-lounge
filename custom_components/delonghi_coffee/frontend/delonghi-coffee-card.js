@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.6.1";
+const CARD_VERSION = "1.6.2";
 const CARD_TAG = "delonghi-coffee-card";
 
 function findDeLonghiEntity(states, suffixRegex, domain) {
@@ -35,6 +35,16 @@ class DeLonghiCoffeeCard extends HTMLElement {
       filter_entity: findDeLonghiEntity(states, /_(wasserfilter_stand|filter_pct)$/, "sensor"),
       grounds_entity: findDeLonghiEntity(states, /_(kaffeesatz_behalter|grounds_pct)$/, "sensor"),
       brews_entity: findDeLonghiEntity(states, /_(bezuge_gesamt|brew_count)$/, "sensor"),
+      hot_frother_entity: findDeLonghiEntity(
+        states,
+        /_(warmer_milchaufschaumer_angeschlossen|hot_frother)$/,
+        "binary_sensor"
+      ),
+      cold_frother_entity: findDeLonghiEntity(
+        states,
+        /_(kalter_milchaufschaumer_angeschlossen|cold_frother)$/,
+        "binary_sensor"
+      ),
     };
   }
 
@@ -52,6 +62,8 @@ class DeLonghiCoffeeCard extends HTMLElement {
         { name: "filter_entity", selector: { entity: { domain: "sensor" } } },
         { name: "grounds_entity", selector: { entity: { domain: "sensor" } } },
         { name: "brews_entity", selector: { entity: { domain: "sensor" } } },
+        { name: "hot_frother_entity", selector: { entity: { domain: "binary_sensor" } } },
+        { name: "cold_frother_entity", selector: { entity: { domain: "binary_sensor" } } },
       ],
     };
   }
@@ -108,6 +120,8 @@ class DeLonghiCoffeeCard extends HTMLElement {
       c.filter_entity,
       c.grounds_entity,
       c.brews_entity,
+      c.hot_frother_entity,
+      c.cold_frother_entity,
     ].filter(Boolean);
   }
 
@@ -152,6 +166,11 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const filterObj = this._stateObj(c.filter_entity);
     const groundsObj = this._stateObj(c.grounds_entity);
     const brewsObj = this._stateObj(c.brews_entity);
+    const hotFrotherObj = this._stateObj(c.hot_frother_entity);
+    const coldFrotherObj = this._stateObj(c.cold_frother_entity);
+
+    const hasHotFrother = hotFrotherObj?.state === "on";
+    const hasColdFrother = coldFrotherObj?.state === "on";
 
     const status = statusObj?.state || "Unknown";
     const statusLow = status.toLowerCase();
@@ -221,6 +240,25 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
     const fillLevel = isBusy ? Math.max(18, Math.min(82, progress || 45)) : isIdle ? 25 : 0;
 
+    let lcColor = "rgba(255, 255, 255, 0.16)";
+    let lcTextColor = "#6b7280";
+    let lcGlow = "none";
+    if (isOn) {
+      if (hasHotFrother) {
+        lcColor = "#ef4444";
+        lcTextColor = "#fca5a5";
+        lcGlow = "0 0 10px rgba(239, 68, 68, 0.65)";
+      } else if (hasColdFrother) {
+        lcColor = "#38bdf8";
+        lcTextColor = "#bae6fd";
+        lcGlow = "0 0 10px rgba(56, 189, 248, 0.65)";
+      } else {
+        lcColor = "rgba(248, 250, 252, 0.88)";
+        lcTextColor = "#f8fafc";
+        lcGlow = "0 0 8px rgba(248, 250, 252, 0.45)";
+      }
+    }
+
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; }
@@ -247,20 +285,19 @@ class DeLonghiCoffeeCard extends HTMLElement {
           width: 38px;
           height: 38px;
           border-radius: 50%;
-          border: 2px dotted ${isOn ? "rgba(218, 178, 130, 0.7)" : "rgba(255, 255, 255, 0.16)"};
+          border: 2px dotted ${lcColor};
+          box-shadow: ${lcGlow};
           display: flex;
           align-items: center;
           justify-content: center;
           font-size: 9px;
           font-weight: 700;
           letter-spacing: 0.4px;
-          color: ${isOn ? "#e6c79c" : "#6b7280"};
+          color: ${lcTextColor};
           transition: all 0.3s ease;
         }
         .lattecrema-ring.busy {
           animation: spinGlow 4s linear infinite;
-          border-color: #f59e0b;
-          color: #fde68a;
         }
         @keyframes spinGlow {
           from { transform: rotate(0deg); }
@@ -515,27 +552,18 @@ class DeLonghiCoffeeCard extends HTMLElement {
           font-size: 14px;
           font-family: inherit;
         }
-        .profiles {
-          display: flex;
-          gap: 5px;
-          flex-wrap: wrap;
-        }
-        .profile-btn {
-          min-width: 34px;
-          height: 36px;
-          padding: 0 7px;
+        select.profile-select {
+          width: 72px;
+          flex-shrink: 0;
+          padding: 10px 8px;
           border-radius: 10px;
           border: 1px solid rgba(255,255,255,0.14);
           background: #171615;
-          color: #a8a29e;
-          font-size: 12px;
+          color: #e6c79c;
+          font-size: 14px;
           font-weight: 600;
-          cursor: pointer;
-        }
-        .profile-btn.active {
-          background: #c79a63;
-          border-color: #c79a63;
-          color: #14110f;
+          font-family: inherit;
+          text-align: center;
         }
         .action-btn {
           width: 100%;
@@ -689,16 +717,16 @@ class DeLonghiCoffeeCard extends HTMLElement {
             }
             ${
               c.profile_entity
-                ? `<div class="profiles">
+                ? `<select class="profile-select" id="profile-select" title="Profil">
                      ${profiles
                        .map(
                          (p) =>
-                           `<button class="profile-btn ${
-                             p === currentProfile ? "active" : ""
-                           }" data-profile="${escapeHtml(p)}">P${escapeHtml(p)}</button>`
+                           `<option value="${escapeHtml(p)}" ${
+                             p === currentProfile ? "selected" : ""
+                           }>P${escapeHtml(p)}</option>`
                        )
                        .join("")}
-                   </div>`
+                   </select>`
                 : ""
             }
           </div>
@@ -756,13 +784,11 @@ class DeLonghiCoffeeCard extends HTMLElement {
       });
     });
 
-    this.shadowRoot.querySelectorAll("[data-profile]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const option = btn.getAttribute("data-profile");
-        if (option && c.profile_entity) {
-          this._callService("select", "select_option", { entity_id: c.profile_entity, option });
-        }
-      });
+    this.shadowRoot.getElementById("profile-select")?.addEventListener("change", (ev) => {
+      const option = ev.target.value;
+      if (option && c.profile_entity) {
+        this._callService("select", "select_option", { entity_id: c.profile_entity, option });
+      }
     });
 
     this.shadowRoot.getElementById("brew-btn")?.addEventListener("click", () => {
