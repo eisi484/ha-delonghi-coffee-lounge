@@ -19,7 +19,7 @@ Custom integration for Home Assistant providing real-time AWS IoT Core shadow te
 ## ✨ Features
 
 - ☕ **Verified Remote Brewing (`delonghi_coffee.brew` & `delonghi_coffee.stop_brew`, `v1.4.0`):** Start any of the **64** built-in Eletta Ultra recipes by name or ID (with optional `water`, `water_qty2`, `milk`, `aroma`, `length_index`, `profile_id`, `save`) or abort an active brew via local `/ws/lan2lan` first (cloud MQTT fallback), with pre-brew checks for `Idle` status, blocking alarms, safe parameter ranges, and required hot/cold milk carafe or hot-water spout accessories.
-- 🎨 **Built-in Lovelace Custom Card (`custom:delonghi-coffee-card`, `v1.6.0`):** Automatically registered card with power toggle, live status/step & brewing progress bar, recipe dropdown, profile buttons, brew/stop action, active alarm badges, and maintenance bars.
+- 🎨 **Built-in Lovelace Custom Card (`custom:delonghi-coffee-card`, `v1.8.0`):** Automatically registered Eletta-Ultra-inspired card with piano-black glass fascia, brushed metal strip, 4.3" TFT display, recently/most-brewed drink carousel, 2-phase milk/coffee pouring animations, in-display pulsing alarms, and `DE`/`EN` localization.
 - 🔌 **Verified Power Control (`switch.power`):** Explicit Power ON (`TurnOnOff: 2`) and Standby/OFF (`TurnOnOff: 1`) over local **`wss://<lan_ip>:443/ws/lan2lan`** with automatic **AWS IoT MQTT** fallback (`<machineName>/commands/request`, `MessageExpiryInterval = 15s`, reply check on `commands/response`, no blind retries or toggles).
 - ⚡ **Real-Time Telemetry (Push):** Immediate shadow updates via persistent AWS IoT MQTT5 push connection (`awscrt`).
 - 🔐 **Passwordless Session Rotation:** Authenticates once via Gigya (`EU`, `EU_US`, `CH` pools) and stores only `sessionToken` + `sessionSecret` (`accounts.getJWT`, 90-day JWT rotation) — your password is never persisted in Home Assistant.
@@ -33,15 +33,16 @@ Custom integration for Home Assistant providing real-time AWS IoT Core shadow te
 ## 🎨 Custom Dashboard Card (`custom:delonghi-coffee-card`)
 
 <p align="center">
-  <img src="docs/card-preview.jpg" width="380" alt="De'Longhi Eletta Ultra Custom Card Preview" />
+  <img src="docs/card-demo.gif" width="400" alt="De'Longhi Eletta Ultra Custom Card Live Demo (Idle, Heating, Rinsing, 2-Phase Brewing, Display Alarm)" />
 </p>
 
 The integration automatically registers `/delonghi_coffee_frontend/delonghi-coffee-card.js` as a Lovelace module resource (Storage mode) and provides an animated Eletta-Ultra-inspired card:
 
-- **Top Piano-Black Fascia:** Color-coded **LatteCrema (`LC`) ring** (dimmed in standby, white when idle without carafe, blue for cold carafe, red for hot carafe), live **TFT status display** (`Bereit`, active recipe, step description, progress bar, or alarm), and **power toggle**.
-- **Swipeable Double-Walled Glass Carousel:** All visible drinks sit under the brushed-chrome spout (`DE'LONGHI ELETTA ULTRA`); swiping snaps & selects the centered drink, and during brewing (`Busy`) the carousel hides so the selected drink's glass fills from `0%` to `100%` with animated coffee stream and steam.
-- **Dynamic Carafe & Zone Warnings:** Displays the hot/cold milk carafe on the left only when attached, and highlights **Water**, **Grounds (`Kaffeesatz`)**, and **Drip Tray (`Trester`)** warnings directly at their hardware locations.
-- **Zero-config UI Picker:** Add **De'Longhi Coffee Lounge** via *Add Card* in your dashboard — entities are auto-detected via `getStubConfig` and customizable in the visual editor.
+- **Piano-Black Glass Fascia & Brushed Metal Strip:** Color-coded **LatteCrema (`HOT` / `COOL`) ring** (dimmed in standby, white when idle without carafe, blue for cold carafe, red for hot carafe), touch **Power** & **Brew/Stop** buttons on the right, and a realistic brushed-metal accent strip (`silber`, `titan`, or `schwarz` variant).
+- **4.3" TFT Display & Smart Drink Carousel:** Swipeable drink carousel inside the TFT display with distinct vessel shapes (**espresso cup**, **coffee cup**, **wide cappuccino cup**, **tall latte/iced glass**), automatically sorted by **recently brewed** and **most-brewed** drinks (`recipe_counts`), plus profile switching (`P1`–`P6`) via the top-left avatar.
+- **3-Phase Process & 2-Phase Milk/Coffee Pouring:** Visualizes **Heating** (glow & heat waves), **Rinsing** (blue streams into the drip tray), and **Brewing** (progressive glass filling with dynamic stream length, surface splash, steam, and **Phase 1/2 Milk foam → Phase 2/2 Espresso** for milk drinks).
+- **In-Display Alarms & Maintenance:** Critical and maintenance alerts (water tank empty, grounds full, beans empty, descaling/cleaning needed) appear directly inside the TFT display with custom icons and a pulsing red/amber border, while bottom meters track **Descaling**, **Filter**, and **Grounds** (`%`).
+- **Auto-Localized (`DE` / `EN`) & Zero-Config:** Adapts drink names (e.g., *Filterkaffee*, *To Go*, *Heißwasser*) and UI strings to Home Assistant's language and auto-detects all entities via `getStubConfig`.
 
 ---
 
