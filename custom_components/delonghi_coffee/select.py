@@ -12,7 +12,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DEFAULT_BREW_PROFILE_ID, DOMAIN
 from .entity import DeLonghiPushEntity
-from .statistics import get_selectable_recipe_names
+from .statistics import get_selectable_recipe_names, recipe_display_name, resolve_recipe_id
 
 _DEFAULT_PROFILE_COUNT = 6
 
@@ -33,9 +33,11 @@ class DeLonghiRecipeSelect(DeLonghiPushEntity, SelectEntity, RestoreEntity):
 
     @property
     def options(self) -> list[str]:
+        lang = getattr(self.hass.config, "language", None) if self.hass else None
         return get_selectable_recipe_names(
             self._mqtt.model,
             self._mqtt.data.get("drink_visibility"),
+            language=lang,
         )
 
     @property
@@ -45,13 +47,23 @@ class DeLonghiRecipeSelect(DeLonghiPushEntity, SelectEntity, RestoreEntity):
             return None
         if self._mqtt.selected_recipe in opts:
             return self._mqtt.selected_recipe
+        lang = getattr(self.hass.config, "language", None) if self.hass else None
+        rid = resolve_recipe_id(self._mqtt.model, self._mqtt.selected_recipe)
+        if rid is not None:
+            localized = recipe_display_name(self._mqtt.model, rid, language=lang)
+            if localized and localized in opts:
+                self._mqtt.selected_recipe = localized
+                return localized
         return "Espresso" if "Espresso" in opts else opts[0]
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
         if last is not None and last.state not in ("unknown", "unavailable", ""):
-            self._mqtt.selected_recipe = last.state
+            lang = getattr(self.hass.config, "language", None) if self.hass else None
+            rid = resolve_recipe_id(self._mqtt.model, last.state)
+            localized = recipe_display_name(self._mqtt.model, rid, language=lang) if rid is not None else None
+            self._mqtt.selected_recipe = localized or last.state
 
     async def async_select_option(self, option: str) -> None:
         if option not in self.options:

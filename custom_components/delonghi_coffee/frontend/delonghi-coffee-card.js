@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.8.0";
+const CARD_VERSION = "1.8.1";
 const CARD_TAG = "delonghi-coffee-card";
 
 // ── Alarm entity matching ────────────────────────────────────────────────────
@@ -105,9 +105,11 @@ function translateStatus(status, isDe = true) {
 
 function classifyDrink(name) {
   const n = String(name || "").toLowerCase();
-  if (/hot water|tea/.test(n)) return /tea/.test(n) ? "tea" : "water";
-  const isCold = /iced|cold|over ice/.test(n);
-  const isMilkOnly = /(hot milk|cold milk|babyccino)/.test(n);
+  if (/hot water|heißwasser|heisswasser|\btea\b|\btee\b/.test(n)) {
+    return /\btea\b|\btee\b/.test(n) ? "tea" : "water";
+  }
+  const isCold = /iced|cold|over ice|kalte|auf eis/.test(n);
+  const isMilkOnly = /(hot milk|cold milk|heiße milch|heisse milch|kalte milch|babyccino)/.test(n);
   if (isMilkOnly) return isCold ? "cold_milk" : "hot_milk";
   const hasMilk = /cappuccino|latte|flat white|macchiato|cortado|galao|galão|leche|lait|milchkaffee|verkeerd/.test(n);
   if (isCold && hasMilk) return "cold_milk_coffee";

@@ -155,3 +155,16 @@ class TestStatistics(unittest.TestCase):
         filtered = stats_mod.get_selectable_recipe_names("ECAM47080", vis)
         self.assertEqual(filtered, ["Espresso", "Cappuccino"])
         self.assertEqual(stats_mod.get_selectable_recipe_names("ECAM63070"), [])
+
+    def test_german_recipe_names_and_lookup(self) -> None:
+        self.assertEqual(stats_mod.recipe_display_name("ECAM47080", 3), "Long")
+        self.assertEqual(stats_mod.recipe_display_name("ECAM47080", 3, language="de"), "Filterkaffee")
+        self.assertEqual(stats_mod.recipe_display_name("ECAM47080", 81, language="de-DE"), "Cappuccino To Go")
+        self.assertEqual(stats_mod.resolve_recipe_id("ECAM47080", "Filterkaffee"), 3)
+        self.assertEqual(stats_mod.resolve_recipe_id("ECAM47080", "Long"), 3)
+        self.assertEqual(stats_mod.resolve_recipe_id("ECAM47080", "Cappuccino To Go"), 81)
+        vis = stats_mod.DrinkVisibility(flags={3: True, 12: True, 16: True})
+        self.assertEqual(
+            stats_mod.get_selectable_recipe_names("ECAM47080", vis, language="de"),
+            ["Filterkaffee", "Heiße Milch", "Heißwasser"],
+        )

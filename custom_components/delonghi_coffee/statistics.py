@@ -94,6 +94,40 @@ ELETTA_ULTRA_DRINK_NAMES: dict[int, str] = {
     235: "Custom 6",
 }
 
+ELETTA_ULTRA_DRINK_NAMES_DE: dict[int, str] = {
+    3: "Filterkaffee",
+    12: "Heiße Milch",
+    16: "Heißwasser",
+    22: "Tee",
+    23: "Kaffeekanne",
+    27: "Over Ice",
+    32: "Filterkaffee (Drip)",
+    55: "Kalte Milch",
+    57: "Espresso auf Eis",
+    80: "Americano To Go",
+    81: "Cappuccino To Go",
+    82: "Latte Macchiato To Go",
+    83: "Caffè Latte To Go",
+    84: "Cappuccino Mix To Go",
+    85: "Flat White To Go",
+    86: "Heiße Milch To Go",
+    87: "Kaffee To Go",
+    100: "Over Ice To Go",
+    101: "Iced Americano To Go",
+    102: "Iced Cappuccino To Go",
+    103: "Iced Latte Macchiato To Go",
+    104: "Iced Caffè Latte To Go",
+    105: "Iced Cappuccino Mix To Go",
+    106: "Iced Flat White To Go",
+    107: "Kalte Milch To Go",
+    120: "Cold Brew Kaffee",
+    121: "Cold Brew Essenz",
+    122: "Cold Brew Kanne",
+    140: "Cold Brew To Go",
+    141: "Cold Brew Latte To Go",
+    142: "Cold Brew Cappuccino To Go",
+}
+
 # Translation keys for BrewingStatisticsTotals.Recipes entries on Eletta Ultra.
 # Existing 8 keys are preserved verbatim for backwards compatibility.
 ELETTA_ULTRA_RECIPE_KEYS: dict[int, str] = {
@@ -314,9 +348,20 @@ def recipe_translation_key(model: object, recipe_id: int) -> str | None:
     return None
 
 
-def recipe_display_name(model: object, recipe_id: int) -> str | None:
-    """Return canonical drink name for (model, recipe_id), if mapped."""
+def _is_german(language: str | None) -> bool:
+    return isinstance(language, str) and language.casefold().startswith("de")
+
+
+def recipe_display_name(
+    model: object,
+    recipe_id: int,
+    *,
+    language: str | None = None,
+) -> str | None:
+    """Return canonical drink name for (model, recipe_id), localized when requested."""
     if normalize_model_code(model) in ELETTA_ULTRA_MODELS:
+        if _is_german(language) and recipe_id in ELETTA_ULTRA_DRINK_NAMES_DE:
+            return ELETTA_ULTRA_DRINK_NAMES_DE[recipe_id]
         return ELETTA_ULTRA_DRINK_NAMES.get(recipe_id)
     return None
 
@@ -440,6 +485,8 @@ def _fold_recipe_label(value: str) -> str:
 _RECIPE_LOOKUP: dict[str, int] = {}
 for _rid, _name in ELETTA_ULTRA_DRINK_NAMES.items():
     _RECIPE_LOOKUP[_fold_recipe_label(_name)] = _rid
+for _rid, _name in ELETTA_ULTRA_DRINK_NAMES_DE.items():
+    _RECIPE_LOOKUP.setdefault(_fold_recipe_label(_name), _rid)
 for _rid, _tkey in ELETTA_ULTRA_RECIPE_KEYS.items():
     _slug = _tkey.removeprefix("recipe_").removesuffix("_brew_count")
     _RECIPE_LOOKUP.setdefault(_fold_recipe_label(_slug), _rid)
@@ -473,20 +520,28 @@ def get_recipe_spec(model: object, recipe_id: int) -> RecipeSpec | None:
 def get_selectable_recipe_names(
     model: object,
     drink_visibility: DrinkVisibility | None = None,
+    *,
+    language: str | None = None,
 ) -> list[str]:
     """Return ordered brewable recipe display names, filtered by DrinkVisibility if available."""
     if normalize_model_code(model) not in ELETTA_ULTRA_MODELS:
         return []
+    use_de = _is_german(language)
+    def _name(rid: int) -> str:
+        if use_de and rid in ELETTA_ULTRA_DRINK_NAMES_DE:
+            return ELETTA_ULTRA_DRINK_NAMES_DE[rid]
+        return ELETTA_ULTRA_DRINK_NAMES[rid]
+
     if drink_visibility is not None and drink_visibility.visible_ids:
         filtered = [
-            ELETTA_ULTRA_DRINK_NAMES[rid]
+            _name(rid)
             for rid in drink_visibility.visible_ids
             if rid in ELETTA_ULTRA_RECIPE_SPECS and rid in ELETTA_ULTRA_DRINK_NAMES
         ]
         if filtered:
             return filtered
     return [
-        ELETTA_ULTRA_DRINK_NAMES[rid]
+        _name(rid)
         for rid in sorted(ELETTA_ULTRA_RECIPE_SPECS)
         if rid in ELETTA_ULTRA_DRINK_NAMES
     ]

@@ -398,9 +398,10 @@ class DeLonghiBrewingStatisticSensor(_DeLonghiStatsSensor):
             attrs["coffee_moments"] = dict(stats.coffee_moments)
         if stats.recipes:
             model = self._mqtt.model
+            lang = getattr(self.hass.config, "language", None) if self.hass else None
             counts: dict[str, int] = {}
             for rid, count in sorted(stats.recipes.items(), key=lambda kv: (-kv[1], kv[0])):
-                name = recipe_display_name(model, rid)
+                name = recipe_display_name(model, rid, language=lang)
                 if name:
                     counts[name] = count
             if counts:
@@ -517,16 +518,17 @@ class DeLonghiVisibleDrinksSensor(DeLonghiSensorBase):
         if not vis:
             return {}
         model = self._model or self._mqtt.data.get("capabilities", {}).get("MachineModelUI")
+        lang = getattr(self.hass.config, "language", None) if self.hass else None
         return {
             "total_slots": vis.total_count,
             "visible_recipe_ids": vis.visible_ids,
             "hidden_recipe_ids": vis.hidden_ids,
             "visible_drinks": {
-                str(rid): recipe_display_name(model, rid) or f"Recipe {rid}"
+                str(rid): recipe_display_name(model, rid, language=lang) or f"Recipe {rid}"
                 for rid in vis.visible_ids
             },
             "hidden_drinks": {
-                str(rid): recipe_display_name(model, rid) or f"Recipe {rid}"
+                str(rid): recipe_display_name(model, rid, language=lang) or f"Recipe {rid}"
                 for rid in vis.hidden_ids
             },
         }
