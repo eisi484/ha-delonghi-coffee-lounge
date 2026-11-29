@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.7.2";
+const CARD_VERSION = "1.7.3";
 const CARD_TAG = "delonghi-coffee-card";
 
 // ── Alarm entity matching ────────────────────────────────────────────────────
@@ -270,6 +270,63 @@ class DeLonghiCoffeeCard extends HTMLElement {
     this._haBrewStartedAt = 0;
     this._wasBrewing = false;
     this._brewInitiatedByHa = false;
+    this._recentDrinks = null;
+    this._prevRecipeCounts = null;
+  }
+
+  _storageKey() {
+    return `delonghi_recent_drinks:${this._config.recipe_entity || "default"}`;
+  }
+
+  _loadRecentDrinks() {
+    if (Array.isArray(this._recentDrinks)) return this._recentDrinks;
+    try {
+      const raw = localStorage.getItem(this._storageKey());
+      const parsed = raw ? JSON.parse(raw) : [];
+      this._recentDrinks = Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
+    } catch {
+      this._recentDrinks = [];
+    }
+    return this._recentDrinks;
+  }
+
+  _pushRecentDrink(name) {
+    if (!name) return;
+    const list = this._loadRecentDrinks().filter((x) => x !== name);
+    list.unshift(name);
+    this._recentDrinks = list.slice(0, 25);
+    try {
+      localStorage.setItem(this._storageKey(), JSON.stringify(this._recentDrinks));
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }
+
+  _sortRecipesForCarousel(recipes, recipeCounts) {
+    if (!recipes.length) return recipes;
+    if (recipeCounts && typeof recipeCounts === "object") {
+      if (this._prevRecipeCounts) {
+        for (const [name, cnt] of Object.entries(recipeCounts)) {
+          const prev = Number(this._prevRecipeCounts[name] ?? 0);
+          if (Number(cnt) > prev) {
+            this._pushRecentDrink(name);
+          }
+        }
+      }
+      this._prevRecipeCounts = { ...recipeCounts };
+    }
+    const recent = this._loadRecentDrinks();
+    const recentRank = new Map(recent.map((name, idx) => [name, idx]));
+    const origIdx = new Map(recipes.map((name, idx) => [name, idx]));
+    return [...recipes].sort((a, b) => {
+      const ra = recentRank.has(a) ? recentRank.get(a) : Infinity;
+      const rb = recentRank.has(b) ? recentRank.get(b) : Infinity;
+      if (ra !== rb) return ra - rb;
+      const ca = Number(recipeCounts?.[a] ?? 0);
+      const cb = Number(recipeCounts?.[b] ?? 0);
+      if (ca !== cb) return cb - ca;
+      return origIdx.get(a) - origIdx.get(b);
+    });
   }
 
   setConfig(config) {
@@ -806,6 +863,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
       const recentEntityPress = Number.isFinite(brewTs) && (Date.now() - brewTs) < 45000;
       this._brewInitiatedByHa = recentClick || recentEntityPress;
       this._haBrewStartedAt = 0;
+      if (this._brewInitiatedByHa) {
+        this._pushRecentDrink(currentRecipe);
+      }
     } else if (!isBrewing) {
       this._brewInitiatedByHa = false;
     }
@@ -955,12 +1015,13 @@ class DeLonghiCoffeeCard extends HTMLElement {
         stageCarousel.style.display = "flex";
         stageCarousel.classList.toggle("locked", !isIdle);
       }
-      // Carousel tiles
+      // Carousel tiles (sorted by recently brewed, then brew count)
       if (carousel) {
-        const rSig = `${recipes.join("|")}#${isDe ? "de" : "en"}`;
+        const orderedRecipes = this._sortRecipesForCarousel(recipes, brewsObj?.attributes?.recipe_counts);
+        const rSig = `${orderedRecipes.join("|")}#${isDe ? "de" : "en"}`;
         if (rSig !== this._recipesSig) {
           this._recipesSig = rSig;
-          carousel.innerHTML = recipes.map((d) => {
+          carousel.innerHTML = orderedRecipes.map((d) => {
             const label = displayDrinkName(d, isDe);
             return `<button class="drink-tile ${d === currentRecipe ? "active" : ""}" data-quick="${escapeHtml(d)}" title="${escapeHtml(label)}">
                ${renderDrinkGlass(d, 100, "car")}

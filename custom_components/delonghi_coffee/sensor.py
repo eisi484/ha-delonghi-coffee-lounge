@@ -396,6 +396,15 @@ class DeLonghiBrewingStatisticSensor(_DeLonghiStatsSensor):
             attrs["length"] = dict(stats.length)
         if stats.coffee_moments:
             attrs["coffee_moments"] = dict(stats.coffee_moments)
+        if stats.recipes:
+            model = self._mqtt.model
+            counts: dict[str, int] = {}
+            for rid, count in sorted(stats.recipes.items(), key=lambda kv: (-kv[1], kv[0])):
+                name = recipe_display_name(model, rid)
+                if name:
+                    counts[name] = count
+            if counts:
+                attrs["recipe_counts"] = counts
         return attrs
 
 
