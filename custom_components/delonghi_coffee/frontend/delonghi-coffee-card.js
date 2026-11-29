@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.6.7";
+const CARD_VERSION = "1.6.8";
 const CARD_TAG = "delonghi-coffee-card";
 
 const WATER_ALARM_RE = /wassertank_leer|wassertank_niedrig|wassertank_fehlt|water_tank_low|tank_level/i;
@@ -207,6 +207,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
     this._recipesSig = "";
     this._carouselTouching = false;
     this._currentRecipeRef = "Espresso";
+    this._isIdleRef = false;
   }
 
   setConfig(config) {
@@ -264,7 +265,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
       const st = this._hass.states[eid];
       if (!st) return `${eid}:missing`;
       const attrs = st.attributes || {};
-      return `${eid}:${st.state}:${attrs.step_description || ""}:${attrs.beverage_dispensing_pct || ""}:${attrs.function_progress || ""}:${(attrs.options || []).length}`;
+      return `${eid}:${st.state}:${attrs.current_mode ?? ""}:${attrs.step_description || ""}:${attrs.beverage_dispensing_pct || ""}:${attrs.function_progress || ""}:${(attrs.options || []).length}`;
     });
     const alarms = Object.entries(this._hass.states)
       .filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
@@ -506,6 +507,22 @@ class DeLonghiCoffeeCard extends HTMLElement {
           width: 100%;
           padding: 6px 0 4px;
           box-sizing: border-box;
+          transition: opacity 0.25s ease, filter 0.25s ease;
+        }
+        .stage-carousel.locked {
+          opacity: 0.42;
+          filter: grayscale(0.35);
+          pointer-events: none;
+        }
+        .rinse-label {
+          margin-top: 10px;
+          font-size: 11px;
+          font-weight: 600;
+          color: #bae6fd;
+          background: rgba(14, 116, 144, 0.45);
+          border: 1px solid rgba(125, 211, 252, 0.35);
+          padding: 3px 10px;
+          border-radius: 999px;
         }
         .stage-brew {
           position: relative;
@@ -670,6 +687,11 @@ class DeLonghiCoffeeCard extends HTMLElement {
           font-family: inherit;
           text-align: center;
         }
+        select.recipe-select:disabled,
+        select.profile-select:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+        }
         .action-btn {
           width: 100%;
           padding: 12px 16px;
@@ -762,7 +784,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
     if (carousel) {
       let snapTimer = null;
       const handleSwipeStop = () => {
-        if (this._carouselTouching) return;
+        if (this._carouselTouching || !this._isIdleRef) return;
         const mid = carousel.scrollLeft + carousel.clientWidth / 2;
         let bestTile = null;
         let bestDist = Infinity;
@@ -840,6 +862,16 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
     const step = statusObj?.attributes?.step_description;
     const stepText = step && step !== "Unknown" ? step : "";
+    const currMode = Number(statusObj?.attributes?.current_mode ?? -1);
+    const isPowerCycle =
+      isWarming ||
+      currMode === 1 ||
+      currMode === 2 ||
+      /rins|init|warm|shut|descale/i.test(stepText);
+    const isBrewing = !isPowerCycle && (statusLow === "brewing" || statusLow === "busy");
+    const isActive = isBrewing || isPowerCycle;
+    this._isIdleRef = isIdle;
+
     const dispPct = Number(statusObj?.attributes?.beverage_dispensing_pct ?? 0);
     const funcPct = Number(statusObj?.attributes?.function_progress ?? 0);
     const progress = dispPct > 0 ? dispPct : funcPct;
@@ -881,7 +913,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const hasAlarm = activeAlarms.length > 0;
     const statusColor = hasAlarm
       ? "#ef4444"
-      : isBusy
+      : isPowerCycle
+      ? "#38bdf8"
+      : isBrewing
       ? "#f59e0b"
       : isIdle
       ? "#22c55e"
@@ -889,15 +923,19 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
     const statusLabel = hasAlarm
       ? activeAlarms[0]
-      : isBusy
-      ? `${currentRecipe} · ${stepText || status}${progress > 0 ? ` · ${progress}%` : ""}`
+      : isPowerCycle
+      ? currMode === 2
+        ? "Ausschalten · Spülen…"
+        : "Initialisierung / Spülen…"
+      : isBrewing
+      ? `${currentRecipe} · ${stepText || "Zubereitung"}${progress > 0 ? ` · ${progress}%` : ""}`
       : isIdle
       ? `Bereit · ${currentRecipe}`
       : isOff
       ? "Standby"
       : status;
 
-    const fillLevel = isBusy ? Math.max(0, Math.min(100, progress)) : 0;
+    const fillLevel = isBrewing ? Math.max(0, Math.min(100, progress)) : 0;
 
     let lcColor = "rgba(255, 255, 255, 0.16)";
     let lcTextColor = "#6b7280";
@@ -986,13 +1024,13 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const carousel = this.shadowRoot.getElementById("drink-carousel");
 
     if (stageBrew && stageCarousel) {
-      if (isBusy) {
+      if (isBrewing) {
         stageCarousel.style.display = "none";
         stageBrew.style.display = "flex";
         stageBrew.innerHTML = `
           <div class="streams">
-            <div class="stream ${isWarming ? "rinse" : ""}"></div>
-            <div class="stream ${isWarming ? "rinse" : ""}"></div>
+            <div class="stream"></div>
+            <div class="stream"></div>
           </div>
           <div class="stage-glass">
             <div class="steam-wrap">
@@ -1002,9 +1040,19 @@ class DeLonghiCoffeeCard extends HTMLElement {
             </div>
             ${renderDrinkGlass(currentRecipe, fillLevel, "stage")}
           </div>`;
+      } else if (isPowerCycle) {
+        stageCarousel.style.display = "none";
+        stageBrew.style.display = "flex";
+        stageBrew.innerHTML = `
+          <div class="streams">
+            <div class="stream rinse"></div>
+            <div class="stream rinse"></div>
+          </div>
+          <div class="rinse-label">${escapeHtml(statusLabel)}</div>`;
       } else {
         stageBrew.style.display = "none";
         stageCarousel.style.display = recipes.length ? "block" : "none";
+        stageCarousel.classList.toggle("locked", !isIdle);
       }
     }
 
@@ -1023,6 +1071,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           .join("");
         carousel.querySelectorAll("[data-quick]").forEach((tile) => {
           tile.addEventListener("click", () => {
+            if (!this._isIdleRef) return;
             const option = tile.getAttribute("data-quick");
             if (option && this._config.recipe_entity) {
               this._pendingRecipe = option;
@@ -1043,7 +1092,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
         });
       }
 
-      if (!isBusy) {
+      if (!isActive) {
         if (this._skipNextCenter) {
           this._skipNextCenter = false;
           this._lastCenteredRecipe = currentRecipe;
@@ -1072,7 +1121,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
         <div class="selector-row">
           ${
             recipes.length
-              ? `<select class="recipe-select" id="recipe-select">
+              ? `<select class="recipe-select" id="recipe-select" ${!isIdle ? "disabled" : ""}>
                    ${recipes
                      .map(
                        (opt) =>
@@ -1086,7 +1135,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           }
           ${
             c.profile_entity
-              ? `<select class="profile-select" id="profile-select" title="Profil">
+              ? `<select class="profile-select" id="profile-select" title="Profil" ${!isIdle ? "disabled" : ""}>
                    ${profiles
                      .map(
                        (p) =>
@@ -1100,7 +1149,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           }
         </div>
         ${
-          isBusy && c.stop_entity
+          isBrewing && c.stop_entity
             ? `<button class="action-btn stop" id="stop-btn">
                  <ha-icon icon="mdi:stop-circle-outline"></ha-icon>
                  <span>Zubereitung stoppen</span>
