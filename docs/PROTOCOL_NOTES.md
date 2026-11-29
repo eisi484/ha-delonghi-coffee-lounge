@@ -189,6 +189,8 @@ Cross-checking `My Coffee Lounge 1.5.0` (`WebSocketClient.java`, `AWSCloudApplia
   - `StatusService` on `ECAM47080` delivers `StepDescr` as a **string** (`"Grinding"`, `"Unknown"`) and `CurrMode` as an **integer** (`1` = power on, `2` = power off, `7` = `Idle` / active mode).
 - **Live-Verified Unsupported Commands on `ECAM47080` (`DLAWSAgent 1.0.9`):**
   - `ServiceRequest` (`{"AppId":"MCL","Message":"ServiceRequest","Type":"Rinse","RequestId":"..."}`) returned **`{"Message": "ServiceRequest", "Response": "NOT IMPLEMENTED"}`** over `/ws/lan2lan`, matching `EditCoffeeTemperature`, `EditWaterHardness`, `EditAutoOff`, and `SetProfile`.
-- **Candidate Commands Not Yet Tested Live on `ECAM47080`:**
+  - Follow-up inspection of `en-US.json` and `libapp.so` confirms the official app itself exposes no manual Rinse/Clean/Descale/Drain button in settings/health menus (only a `Smart Rinsing` pre-brew prompt on `"cold rinse needed"` / `"hot rinse needed"`). Maintenance routines on `ECAM47080` are therefore hardware-display only.
+- **Candidate Commands & Fields Not Yet Tested Live on `ECAM47080`:**
   - **Recipes & Profiles:** `SetProfileRecipe` / `SetProfileRecipeRequest`, `SetCustomRecipeRequest` (`RecipeId` `230–235`), `ResetRecipeRequest`, `WriteUserProfileRequest`, `DeleteUserProfileRequest`.
-  - **Extended `BeverageRequest.beverageParameters`:** `size` (`size_step_small`..`extra_large`), `CoffeeTemperature`, `Granulometry`, `MilkFoam`, `ExtraShotEnabled`, `Double`, `Inversion`.
+  - **Extended `BeverageRequest.beverageParameters`:** `size` (`size_step_small`..`extra_large`), `CoffeeTemperature` (int), `Granulometry` (int), `MilkFoam` (int `0–2`), `ExtraShotEnabled` (bool), `Double` (bool), `Inversion` (bool). (`CoffeeCreaminess` is absent in `libapp.so` v1.5.0.)
+  - **Observed `CurrMode` integers on `ECAM47080`:** `0` (`Standby`), `1` (`TurningOn` / warm-up), `2` (`TurningOff` / standby transition), `7` (`Idle` / active brewing).
