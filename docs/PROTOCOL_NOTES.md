@@ -187,7 +187,8 @@ Cross-checking `My Coffee Lounge 1.5.0` (`WebSocketClient.java`, `AWSCloudApplia
 - **Static vs. Live Wire Format Differences on `ECAM47080` (`DLAWSAgent 1.0.9`):**
   - Command replies on `ECAM47080` use dedicated `*Response` message names (`MachineUIResponse`, `BeverageRequestResponse`), while **unsupported** commands echo the request's `Message` with `"Response": "NOT IMPLEMENTED"`.
   - `StatusService` on `ECAM47080` delivers `StepDescr` as a **string** (`"Grinding"`, `"Unknown"`) and `CurrMode` as an **integer** (`1` = power on, `2` = power off, `7` = `Idle` / active mode).
+- **Live-Verified Unsupported Commands on `ECAM47080` (`DLAWSAgent 1.0.9`):**
+  - `ServiceRequest` (`{"AppId":"MCL","Message":"ServiceRequest","Type":"Rinse","RequestId":"..."}`) returned **`{"Message": "ServiceRequest", "Response": "NOT IMPLEMENTED"}`** over `/ws/lan2lan`, matching `EditCoffeeTemperature`, `EditWaterHardness`, `EditAutoOff`, and `SetProfile`.
 - **Candidate Commands Not Yet Tested Live on `ECAM47080`:**
-  - **`ServiceRequest`:** `{"AppId":"MCL","Message":"ServiceRequest","Type":"<type>","RequestId":"<str>"}` with candidate `Type` values `"Rinse"`, `"cold"`, `"hot"`, `"Clean"`, `"calc"`, `"BeanAdapt"`, `"Drain"`.
   - **Recipes & Profiles:** `SetProfileRecipe` / `SetProfileRecipeRequest`, `SetCustomRecipeRequest` (`RecipeId` `230–235`), `ResetRecipeRequest`, `WriteUserProfileRequest`, `DeleteUserProfileRequest`.
   - **Extended `BeverageRequest.beverageParameters`:** `size` (`size_step_small`..`extra_large`), `CoffeeTemperature`, `Granulometry`, `MilkFoam`, `ExtraShotEnabled`, `Double`, `Inversion`.
