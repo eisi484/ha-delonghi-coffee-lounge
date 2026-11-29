@@ -1,8 +1,10 @@
-const CARD_VERSION = "1.6.4";
+const CARD_VERSION = "1.6.5";
 const CARD_TAG = "delonghi-coffee-card";
 
+const WATER_ALARM_RE = /wassertank_leer|wassertank_niedrig|wassertank_fehlt|water_tank_low|tank_level/i;
+const WASTE_ALARM_RE = /kaffeesatz_behalter_leeren|satzbehalter|waste/i;
 const ALARM_ENTITY_RE =
-  /alarm|wassertank_leer|wassertank_niedrig|wassertank_fehlt|water_tank_low|tank_level|kaffeebohnen_leer|no_coffee|satzbehalter|waste|entkalkung_notig|descale|mahlgrad_zu_fein|ground_fine|mahlwerk_defekt|broken_grinder|bruhgruppe_reinigen|brew_unit_clean|reinigung_erforderlich|clean|ablauf_fehler|drain|bruheinheit_fehler|infuser|motorfehler|motor_pos|heizung_fehler|heater_ntc|luftblase|bubble|imbocco|lufter_fehler|fan|kuhlung_fehler|fridge|allgemeiner_fehler|general|ui_speicherfehler|ui_memory|wlan_ausfall|wifi_down/i;
+  /alarm|wassertank_leer|wassertank_niedrig|wassertank_fehlt|water_tank_low|tank_level|kaffeebohnen_leer|no_coffee|kaffeesatz_behalter_leeren|satzbehalter|waste|entkalkung_notig|descale|mahlgrad_zu_fein|ground_fine|mahlwerk_defekt|broken_grinder|bruhgruppe_reinigen|brew_unit_clean|reinigung_erforderlich|clean|ablauf_fehler|drain|bruheinheit_fehler|infuser|motorfehler|motor_pos|heizung_fehler|heater_ntc|luftblase|bubble|imbocco|lufter_fehler|fan|kuhlung_fehler|fridge|allgemeiner_fehler|general|ui_speicherfehler|ui_memory|wlan_ausfall|wifi_down/i;
 const NON_ALARM_SUFFIX_RE = /_(eingesetzt|aktiv|montiert|angeschlossen|online)$/;
 
 function isActiveDeLonghiAlarm(eid, st) {
@@ -309,13 +311,15 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const profiles = profileObj?.attributes?.options || ["1", "2", "3", "4", "5", "6"];
     const currentProfile = profileObj?.state || "1";
 
-    const activeAlarms = this._hass
-      ? Object.entries(this._hass.states)
-          .filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
-          .map(([, st]) =>
-            (st.attributes?.friendly_name || "Alarm").replace(/^De'Longhi Coffee Lounge\s*/i, "")
-          )
+    const activeAlarmEntries = this._hass
+      ? Object.entries(this._hass.states).filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
       : [];
+    const activeAlarms = activeAlarmEntries.map(([, st]) =>
+      (st.attributes?.friendly_name || "Alarm").replace(/^De'Longhi Coffee Lounge\s*/i, "")
+    );
+    const hasWaterWarn = activeAlarmEntries.some(([eid]) => WATER_ALARM_RE.test(eid));
+    const hasWasteWarn = activeAlarmEntries.some(([eid]) => WASTE_ALARM_RE.test(eid));
+    const hasMilkCarafe = isOn && (hasHotFrother || hasColdFrother);
 
     const meter = (label, obj) => {
       if (!obj || obj.state === "unknown" || obj.state === "unavailable") return "";
@@ -486,49 +490,156 @@ class DeLonghiCoffeeCard extends HTMLElement {
         }
         .power-btn:active { transform: scale(0.92); }
 
-        /* Chrome Trim + Spout Visual */
+        /* Chrome Trim + Eletta Ultra Stainless Front Stage */
         .chrome-trim {
           height: 5px;
           background: linear-gradient(90deg, #5c5852 0%, #c8c3bc 25%, #f5f2ed 50%, #c8c3bc 75%, #5c5852 100%);
         }
-        .spout-stage {
+        .machine-front {
           position: relative;
-          height: 112px;
-          background: linear-gradient(180deg, #3c3834 0%, #2a2724 78%, #4a4641 78%, #2b2927 100%);
+          background: linear-gradient(90deg, #75706a 0%, #8f8982 22%, #9a948d 50%, #8b857e 78%, #6c6761 100%);
+          padding-bottom: 18px;
+          overflow: hidden;
+        }
+        .front-seam-right {
+          position: absolute;
+          top: 32px;
+          bottom: 18px;
+          right: 22%;
+          width: 1px;
+          background: rgba(0, 0, 0, 0.28);
+          box-shadow: 1px 0 0 rgba(255, 255, 255, 0.14);
+          pointer-events: none;
+        }
+        .spout-head {
+          position: relative;
+          width: 72px;
+          height: 44px;
+          margin: 0 auto;
+          background: linear-gradient(90deg, #4b4743 0%, #e5e0d8 32%, #ffffff 50%, #b4aea6 72%, #4b4743 100%);
+          border-radius: 0 0 10px 10px;
+          box-shadow: 0 4px 10px rgba(0,0,0,0.45);
           display: flex;
           flex-direction: column;
           align-items: center;
-          justify-content: flex-start;
-          overflow: hidden;
+          justify-content: space-between;
+          padding: 5px 4px 3px;
+          z-index: 4;
         }
-        .stage-carousel {
-          width: 100%;
-          padding: 8px 10px 10px;
-          box-sizing: border-box;
+        .spout-brand {
+          font-size: 7px;
+          font-weight: 800;
+          letter-spacing: 0.5px;
+          color: #18181b;
+          background: rgba(255,255,255,0.55);
+          padding: 1px 5px;
+          border-radius: 3px;
+          text-transform: uppercase;
         }
-        .stage-glass .drink-svg {
-          width: 50px;
-          height: 50px;
-          filter: drop-shadow(0 3px 6px rgba(0,0,0,0.55));
+        .spout-sub {
+          font-size: 6px;
+          font-weight: 700;
+          letter-spacing: 0.7px;
+          color: #27272a;
         }
-        .spout-head {
-          width: 52px;
-          height: 24px;
-          background: linear-gradient(90deg, #6b6660 0%, #e5e0d8 42%, #8e8880 100%);
-          border-radius: 0 0 8px 8px;
-          box-shadow: 0 3px 8px rgba(0,0,0,0.45);
+        .spout-nozzles {
           display: flex;
-          align-items: flex-end;
-          justify-content: center;
-          gap: 10px;
-          padding-bottom: 2px;
-          z-index: 2;
+          gap: 12px;
         }
         .nozzle {
           width: 5px;
-          height: 5px;
+          height: 4px;
           background: #18181b;
           border-radius: 0 0 3px 3px;
+        }
+
+        /* Dynamic LatteCrema Carafe (Left of Spout, only when attached) */
+        .carafe {
+          position: absolute;
+          left: 14px;
+          top: 12px;
+          width: 44px;
+          height: 112px;
+          z-index: 3;
+          pointer-events: none;
+          animation: carafeIn 0.25s ease-out;
+        }
+        @keyframes carafeIn {
+          from { opacity: 0; transform: translateX(-8px); }
+          to { opacity: 1; transform: translateX(0); }
+        }
+        .carafe-lid {
+          height: 22px;
+          border-radius: 6px 6px 2px 2px;
+          background: linear-gradient(90deg, #18181b 0%, #3f3f46 50%, #18181b 100%);
+          border-top: 2px solid ${hasHotFrother ? "#ef4444" : "#38bdf8"};
+          position: relative;
+        }
+        .carafe-tube {
+          position: absolute;
+          right: -13px;
+          top: 12px;
+          width: 15px;
+          height: 24px;
+          border-right: 4px solid #d4d4d8;
+          border-top: 4px solid #3f3f46;
+          border-radius: 0 8px 0 0;
+          transform: rotate(12deg);
+        }
+        .carafe-body {
+          height: 88px;
+          border-radius: 2px 2px 6px 6px;
+          background: linear-gradient(180deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.12) 45%, rgba(248,250,252,0.72) 45%, rgba(226,232,240,0.85) 100%);
+          border: 1px solid rgba(255,255,255,0.45);
+          box-shadow: inset 0 0 6px rgba(0,0,0,0.2);
+        }
+
+        /* Zone Warning Badges (Water right, Kaffeesatz center-bottom, Trester bottom-left) */
+        .zone-warn {
+          position: absolute;
+          z-index: 5;
+          font-size: 10px;
+          font-weight: 700;
+          padding: 3px 7px;
+          border-radius: 8px;
+          background: rgba(185, 28, 28, 0.92);
+          color: #fff;
+          border: 1px solid rgba(254, 202, 202, 0.7);
+          box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          animation: pulse 1.3s ease-in-out infinite;
+        }
+        .zone-water { right: 10px; top: 54px; }
+        .zone-grounds { left: 50%; transform: translateX(-50%); bottom: 24px; }
+        .zone-tray { left: 10px; bottom: 2px; font-size: 9px; padding: 2px 6px; }
+
+        .spout-stage {
+          position: relative;
+          min-height: 98px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+        }
+        .stage-carousel {
+          width: 100%;
+          padding: 6px 0 4px;
+          box-sizing: border-box;
+        }
+        .stage-glass {
+          position: relative;
+          height: 92px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: flex-end;
+        }
+        .stage-glass .drink-svg {
+          width: 54px;
+          height: 54px;
+          filter: drop-shadow(0 3px 6px rgba(0,0,0,0.55));
         }
         .streams {
           position: relative;
@@ -608,52 +719,30 @@ class DeLonghiCoffeeCard extends HTMLElement {
           bottom: 0;
           left: 0;
           right: 0;
-          height: 8px;
-          background: repeating-linear-gradient(
-            90deg,
-            #9c968e 0px,
-            #9c968e 6px,
-            #1e1c1a 6px,
-            #1e1c1a 10px
-          );
-          border-top: 1px solid #d4cfc7;
+          height: 16px;
+          background:
+            repeating-linear-gradient(
+              90deg,
+              #a8a29e 0px,
+              #a8a29e 5px,
+              #18181b 5px,
+              #18181b 9px
+            );
+          border-top: 2px solid #e7e5e4;
+          box-shadow: inset 0 -6px 0 #141416;
         }
 
-        /* Body Controls */
-        .body {
-          padding: 14px 16px 16px;
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-        .alarms {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-        }
-        .alarm-chip {
-          font-size: 12px;
-          padding: 4px 10px;
-          border-radius: 999px;
-          background: rgba(239, 68, 68, 0.2);
-          color: #fca5a5;
-          border: 1px solid rgba(239, 68, 68, 0.35);
-          font-weight: 500;
-        }
-        .carousel-wrap {
-          position: relative;
-          display: flex;
-          align-items: center;
-        }
+        /* Centered Carousel under Spout */
         .drink-carousel {
           display: flex;
           gap: 8px;
           overflow-x: auto;
-          scroll-snap-type: x proximity;
+          scroll-snap-type: x mandatory;
           -webkit-overflow-scrolling: touch;
           scrollbar-width: none;
-          padding: 4px 2px 6px;
+          padding: 4px calc(50% - 39px) 6px;
           width: 100%;
+          box-sizing: border-box;
         }
         .drink-carousel::-webkit-scrollbar { display: none; }
         .drink-tile {
@@ -695,6 +784,26 @@ class DeLonghiCoffeeCard extends HTMLElement {
           -webkit-box-orient: vertical;
           overflow: hidden;
           word-break: break-word;
+        }
+        .body {
+          padding: 14px 16px 16px;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .alarms {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        .alarm-chip {
+          font-size: 12px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          background: rgba(239, 68, 68, 0.2);
+          color: #fca5a5;
+          border: 1px solid rgba(239, 68, 68, 0.35);
+          font-weight: 500;
         }
         .selector-row {
           display: flex;
@@ -814,41 +923,64 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
         <div class="chrome-trim"></div>
 
-        <div class="spout-stage">
+        <div class="machine-front">
+          <div class="front-seam-right"></div>
+
           ${
-            isBusy
-              ? `<div class="spout-head">
-                   <div class="nozzle"></div>
-                   <div class="nozzle"></div>
-                 </div>
-                 <div class="streams">
-                   <div class="stream ${isWarming ? "rinse" : ""}"></div>
-                   <div class="stream ${isWarming ? "rinse" : ""}"></div>
-                 </div>
-                 <div class="cup-wrap stage-glass">
-                   <div class="steam-wrap">
-                     <div class="steam"></div>
-                     <div class="steam"></div>
-                     <div class="steam"></div>
-                   </div>
-                   ${renderDrinkGlass(currentRecipe, fillLevel, "stage")}
+            hasMilkCarafe
+              ? `<div class="carafe" title="${hasHotFrother ? "LatteCrema Hot" : "LatteCrema Cool"}">
+                   <div class="carafe-lid"><div class="carafe-tube"></div></div>
+                   <div class="carafe-body"></div>
                  </div>`
-              : `<div class="stage-carousel">
-                   <div class="drink-carousel" id="drink-carousel">
-                     ${recipes
-                       .map(
-                         (d) =>
-                           `<button class="drink-tile ${
-                             d === currentRecipe ? "active" : ""
-                           }" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
-                              ${renderDrinkGlass(d, 100, "car")}
-                              <span class="drink-name">${escapeHtml(d)}</span>
-                            </button>`
-                       )
-                       .join("")}
-                   </div>
-                 </div>`
+              : ""
           }
+
+          ${hasWaterWarn ? `<div class="zone-warn zone-water">💧 Wasser</div>` : ""}
+          ${hasWasteWarn ? `<div class="zone-warn zone-grounds">☕ Kaffeesatz</div>` : ""}
+          ${hasWasteWarn ? `<div class="zone-warn zone-tray">⚠ Trester</div>` : ""}
+
+          <div class="spout-head">
+            <div class="spout-brand">De'Longhi</div>
+            <div class="spout-sub">ELETTA ULTRA</div>
+            <div class="spout-nozzles">
+              <div class="nozzle"></div>
+              <div class="nozzle"></div>
+            </div>
+          </div>
+
+          <div class="spout-stage">
+            ${
+              isBusy
+                ? `<div class="streams">
+                     <div class="stream ${isWarming ? "rinse" : ""}"></div>
+                     <div class="stream ${isWarming ? "rinse" : ""}"></div>
+                   </div>
+                   <div class="stage-glass">
+                     <div class="steam-wrap">
+                       <div class="steam"></div>
+                       <div class="steam"></div>
+                       <div class="steam"></div>
+                     </div>
+                     ${renderDrinkGlass(currentRecipe, fillLevel, "stage")}
+                   </div>`
+                : `<div class="stage-carousel">
+                     <div class="drink-carousel" id="drink-carousel">
+                       ${recipes
+                         .map(
+                           (d) =>
+                             `<button class="drink-tile ${
+                               d === currentRecipe ? "active" : ""
+                             }" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
+                                ${renderDrinkGlass(d, 100, "car")}
+                                <span class="drink-name">${escapeHtml(d)}</span>
+                              </button>`
+                         )
+                         .join("")}
+                     </div>
+                   </div>`
+            }
+          </div>
+
           <div class="drip-grate"></div>
         </div>
 
@@ -954,15 +1086,46 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
     const carousel = this.shadowRoot.getElementById("drink-carousel");
     if (carousel) {
-      if (prevScrollLeft > 0) {
-        carousel.scrollLeft = prevScrollLeft;
-      } else {
+      const centerActive = (behavior = "auto") => {
         carousel.querySelector(".drink-tile.active")?.scrollIntoView({
-          behavior: "auto",
+          behavior,
           block: "nearest",
           inline: "center",
         });
+      };
+      if (this._lastCenteredRecipe !== currentRecipe || prevScrollLeft === 0) {
+        this._lastCenteredRecipe = currentRecipe;
+        requestAnimationFrame(() => centerActive("auto"));
+      } else {
+        carousel.scrollLeft = prevScrollLeft;
       }
+
+      let snapTimer = null;
+      carousel.addEventListener("scroll", () => {
+        clearTimeout(snapTimer);
+        snapTimer = setTimeout(() => {
+          const mid = carousel.scrollLeft + carousel.clientWidth / 2;
+          let bestTile = null;
+          let bestDist = Infinity;
+          carousel.querySelectorAll(".drink-tile").forEach((tile) => {
+            const tileMid = tile.offsetLeft + tile.offsetWidth / 2;
+            const dist = Math.abs(tileMid - mid);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestTile = tile;
+            }
+          });
+          const picked = bestTile?.getAttribute("data-quick");
+          if (picked && picked !== currentRecipe && c.recipe_entity) {
+            this._lastCenteredRecipe = picked;
+            this._callService("select", "select_option", {
+              entity_id: c.recipe_entity,
+              option: picked,
+            });
+          }
+        }, 220);
+      });
+
       carousel.addEventListener(
         "wheel",
         (ev) => {
