@@ -30,6 +30,21 @@ Custom integration for Home Assistant providing real-time AWS IoT Core shadow te
 
 ---
 
+## 🎨 Custom Dashboard Card (`custom:delonghi-coffee-card`)
+
+<p align="center">
+  <img src="docs/card-preview.jpg" width="380" alt="De'Longhi Eletta Ultra Custom Card Preview" />
+</p>
+
+The integration automatically registers `/delonghi_coffee_frontend/delonghi-coffee-card.js` as a Lovelace module resource (Storage mode) and provides an animated Eletta-Ultra-inspired card:
+
+- **Top Piano-Black Fascia:** Color-coded **LatteCrema (`LC`) ring** (dimmed in standby, white when idle without carafe, blue for cold carafe, red for hot carafe), live **TFT status display** (`Bereit`, active recipe, step description, progress bar, or alarm), and **power toggle**.
+- **Swipeable Double-Walled Glass Carousel:** All visible drinks sit under the brushed-chrome spout (`DE'LONGHI ELETTA ULTRA`); swiping snaps & selects the centered drink, and during brewing (`Busy`) the carousel hides so the selected drink's glass fills from `0%` to `100%` with animated coffee stream and steam.
+- **Dynamic Carafe & Zone Warnings:** Displays the hot/cold milk carafe on the left only when attached, and highlights **Water**, **Grounds (`Kaffeesatz`)**, and **Drip Tray (`Trester`)** warnings directly at their hardware locations.
+- **Zero-config UI Picker:** Add **De'Longhi Coffee Lounge** via *Add Card* in your dashboard — entities are auto-detected via `getStubConfig` and customizable in the visual editor.
+
+---
+
 ## 🛠️ Installation via HACS (Recommended)
 
 1. Make sure [HACS](https://hacs.xyz/) is installed in your Home Assistant instance.
