@@ -1,6 +1,7 @@
-const CARD_VERSION = "1.6.8";
+const CARD_VERSION = "1.7.0";
 const CARD_TAG = "delonghi-coffee-card";
 
+// ── Alarm entity matching ────────────────────────────────────────────────────
 const WATER_ALARM_RE = /wassertank_leer|wassertank_niedrig|wassertank_fehlt|water_tank_low|tank_level/i;
 const WASTE_ALARM_RE = /kaffeesatz_behalter_leeren|satzbehalter|waste/i;
 const ALARM_ENTITY_RE =
@@ -36,6 +37,7 @@ function escapeHtml(val) {
     .replaceAll('"', "&quot;");
 }
 
+// ── Drink classification + glass SVG ────────────────────────────────────────
 function classifyDrink(name) {
   const n = String(name || "").toLowerCase();
   if (/hot water|tea/.test(n)) return /tea/.test(n) ? "tea" : "water";
@@ -57,138 +59,128 @@ function classifyDrink(name) {
 
 function renderDrinkGlass(name, fillPct = 100, prefix = "g") {
   const kind = classifyDrink(name);
-  const smallCup = kind === "espresso";
-  const tallGlass = ["layered_milk", "cold_milk_coffee", "cold_coffee", "cold_milk", "tea"].includes(kind);
+  const sc = kind === "espresso";
+  const tg = ["layered_milk", "cold_milk_coffee", "cold_coffee", "cold_milk", "tea"].includes(kind);
 
-  const cupPath = smallCup
+  const cup = sc
     ? "M 16 24 L 44 24 L 40 46 Q 39 51 30 51 Q 21 51 20 46 Z"
-    : tallGlass
+    : tg
     ? "M 15 10 L 45 10 L 41 48 Q 40 53 30 53 Q 20 53 19 48 Z"
     : "M 14 14 L 46 14 L 42 47 Q 40 52 30 52 Q 20 52 18 47 Z";
 
-  const innerClip = smallCup
+  const ic = sc
     ? "M 18 26 L 42 26 L 38.5 45 Q 37.5 48.5 30 48.5 Q 22.5 48.5 21.5 45 Z"
-    : tallGlass
+    : tg
     ? "M 17 12 L 43 12 L 39.5 46.5 Q 38.5 50 30 50 Q 21.5 50 20.5 46.5 Z"
     : "M 16 16 L 44 16 L 40.5 46 Q 38.5 49.5 30 49.5 Q 21.5 49.5 19.5 46 Z";
 
-  const liqTop = smallCup ? 34 : tallGlass ? 13 : 17;
-  const liqBottom = smallCup ? 49 : 50;
+  const liqTop = sc ? 34 : tg ? 13 : 17;
+  const liqBottom = sc ? 49 : 50;
   const clamped = Math.max(0, Math.min(100, Number(fillPct) || 0));
   const fillH = ((liqBottom - liqTop) * clamped) / 100;
   const fillY = liqBottom - fillH;
 
-  let layers = "";
-  if (kind === "espresso") {
-    layers = `
-      <rect x="16" y="34" width="28" height="16" fill="#3a1e0c"/>
-      <ellipse cx="30" cy="34" rx="11" ry="2.6" fill="#d49b57"/>`;
-  } else if (kind === "coffee") {
-    layers = `
-      <rect x="14" y="22" width="32" height="30" fill="#462511"/>
-      <ellipse cx="30" cy="22" rx="13.5" ry="3" fill="#d9a15b"/>`;
-  } else if (kind === "cappuccino") {
-    layers = `
-      <rect x="14" y="36" width="32" height="16" fill="#e8dfd3"/>
-      <rect x="14" y="27" width="32" height="9" fill="#6f3e1d"/>
-      <rect x="14" y="17" width="32" height="10" fill="#faf6f0"/>
-      <ellipse cx="30" cy="17" rx="13.5" ry="3.2" fill="#ffffff"/>`;
-  } else if (kind === "layered_milk") {
-    layers = `
-      <rect x="15" y="34" width="30" height="18" fill="#efe7dc"/>
-      <rect x="15" y="24" width="30" height="10" fill="#6d3b1a"/>
-      <rect x="15" y="13" width="30" height="11" fill="#fcfaf7"/>
-      <ellipse cx="30" cy="13" rx="12.5" ry="3" fill="#ffffff"/>`;
-  } else if (kind === "hot_milk") {
-    layers = `
-      <rect x="14" y="21" width="32" height="31" fill="#f3ece2"/>
-      <ellipse cx="30" cy="21" rx="13.5" ry="3" fill="#ffffff"/>`;
-  } else if (kind === "cold_milk") {
-    layers = `
-      <rect x="15" y="19" width="30" height="33" fill="#e0f2fe"/>
-      <rect x="21" y="22" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.65)" transform="rotate(-12 24 25)"/>
-      <rect x="31" y="25" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.55)" transform="rotate(14 34 28)"/>`;
-  } else if (kind === "cold_milk_coffee") {
-    layers = `
-      <rect x="15" y="33" width="30" height="19" fill="#dbeafe"/>
-      <rect x="15" y="23" width="30" height="10" fill="#7c4723"/>
-      <rect x="15" y="14" width="30" height="9" fill="#f0f9ff"/>
-      <rect x="21" y="16" width="6" height="6" rx="1.2" fill="rgba(255,255,255,0.7)" transform="rotate(-10 24 19)"/>`;
-  } else if (kind === "cold_coffee") {
-    layers = `
-      <rect x="15" y="20" width="30" height="32" fill="#472612"/>
-      <rect x="20" y="21" width="7" height="7" rx="1.5" fill="rgba(186,230,253,0.55)" transform="rotate(-15 23 24)"/>
-      <rect x="31" y="23" width="7" height="7" rx="1.5" fill="rgba(186,230,253,0.45)" transform="rotate(16 34 26)"/>`;
-  } else if (kind === "tea") {
-    layers = `
-      <rect x="15" y="20" width="30" height="32" fill="#b45309" fill-opacity="0.78"/>
-      <ellipse cx="30" cy="20" rx="12.5" ry="2.5" fill="#f59e0b" fill-opacity="0.65"/>`;
-  } else {
-    layers = `
-      <rect x="14" y="22" width="32" height="30" fill="#bae6fd" fill-opacity="0.4"/>
-      <ellipse cx="30" cy="22" rx="13" ry="2.5" fill="#e0f2fe" fill-opacity="0.65"/>`;
-  }
+  const layerMap = {
+    espresso:        `<rect x="16" y="34" width="28" height="16" fill="#2e1508"/><ellipse cx="30" cy="34" rx="11" ry="2.6" fill="#c08840"/>`,
+    coffee:          `<rect x="14" y="22" width="32" height="30" fill="#3d1f0a"/><ellipse cx="30" cy="22" rx="13.5" ry="3" fill="#c8903e"/>`,
+    cappuccino:      `<rect x="14" y="36" width="32" height="16" fill="#e2d8cc"/><rect x="14" y="27" width="32" height="9" fill="#623318"/><rect x="14" y="17" width="32" height="10" fill="#f8f4ee"/><ellipse cx="30" cy="17" rx="13.5" ry="3.2" fill="#fff"/>`,
+    layered_milk:    `<rect x="15" y="34" width="30" height="18" fill="#ede0d2"/><rect x="15" y="24" width="30" height="10" fill="#62321a"/><rect x="15" y="13" width="30" height="11" fill="#faf8f4"/><ellipse cx="30" cy="13" rx="12.5" ry="3" fill="#fff"/>`,
+    hot_milk:        `<rect x="14" y="21" width="32" height="31" fill="#ede5d8"/><ellipse cx="30" cy="21" rx="13.5" ry="3" fill="#f9f5ef"/>`,
+    cold_milk:       `<rect x="15" y="19" width="30" height="33" fill="#dbeafe"/><rect x="21" y="22" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.65)" transform="rotate(-12 24 25)"/><rect x="31" y="25" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.55)" transform="rotate(14 34 28)"/>`,
+    cold_milk_coffee:`<rect x="15" y="33" width="30" height="19" fill="#bfdbfe"/><rect x="15" y="23" width="30" height="10" fill="#73401e"/><rect x="15" y="14" width="30" height="9" fill="#eff8ff"/>`,
+    cold_coffee:     `<rect x="15" y="20" width="30" height="32" fill="#3d1a08"/><rect x="20" y="21" width="7" height="7" rx="1.5" fill="rgba(186,230,253,0.55)" transform="rotate(-15 23 24)"/>`,
+    tea:             `<rect x="15" y="20" width="30" height="32" fill="#b45309" fill-opacity="0.75"/><ellipse cx="30" cy="20" rx="12.5" ry="2.5" fill="#f59e0b" fill-opacity="0.6"/>`,
+    water:           `<rect x="14" y="22" width="32" height="30" fill="#bae6fd" fill-opacity="0.38"/><ellipse cx="30" cy="22" rx="13" ry="2.5" fill="#e0f2fe" fill-opacity="0.6"/>`,
+  };
+  const layers = layerMap[kind] || layerMap.water;
 
-  const clipId = `${prefix}-${kind}-${smallCup ? "s" : tallGlass ? "t" : "m"}`;
-  const fillClipId = `${clipId}-fill`;
-  return `
-    <svg viewBox="0 0 60 58" class="drink-svg" aria-hidden="true">
-      <defs>
-        <clipPath id="${clipId}"><path d="${innerClip}"/></clipPath>
-        <clipPath id="${fillClipId}"><rect x="10" y="${fillY.toFixed(1)}" width="40" height="${fillH.toFixed(1)}"/></clipPath>
-      </defs>
-      <path d="${cupPath}" fill="rgba(255,255,255,0.08)" stroke="rgba(226,232,240,0.65)" stroke-width="1.6"/>
-      <g clip-path="url(#${clipId})">
-        <g clip-path="url(#${fillClipId})">${layers}</g>
-      </g>
-      <path d="${innerClip}" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="0.9"/>
-      <path d="${cupPath}" fill="none" stroke="rgba(241,245,249,0.75)" stroke-width="1.4"/>
-    </svg>`;
+  const cid = `${prefix}-${kind}-${sc ? "s" : tg ? "t" : "m"}`;
+  const fid = `${cid}-f`;
+  return `<svg viewBox="11 8 38 47" class="drink-svg" aria-hidden="true">
+    <defs>
+      <clipPath id="${cid}"><path d="${ic}"/></clipPath>
+      <clipPath id="${fid}"><rect x="10" y="${fillY.toFixed(1)}" width="40" height="${fillH.toFixed(1)}"/></clipPath>
+    </defs>
+    <path d="${cup}" fill="rgba(255,255,255,0.07)" stroke="rgba(226,232,240,0.6)" stroke-width="1.6"/>
+    <g clip-path="url(#${cid})"><g clip-path="url(#${fid})">${layers}</g></g>
+    <path d="${ic}"  fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="0.9"/>
+    <path d="${cup}" fill="none" stroke="rgba(241,245,249,0.7)"  stroke-width="1.4"/>
+  </svg>`;
 }
 
+// ── Brew visualisation helpers ───────────────────────────────────────────────
+const BV = { H: 134, G: 84, N: 8, Y0: 8, SCALE: 84 / 47 };
+
+function surfaceY(name, pct) {
+  const k = classifyDrink(name);
+  const sc = k === "espresso";
+  const tg = ["layered_milk", "cold_milk_coffee", "cold_coffee", "cold_milk", "tea"].includes(k);
+  const top = sc ? 34 : tg ? 13 : 17;
+  const bot = sc ? 49 : 50;
+  return bot - (bot - top) * Math.max(0, Math.min(100, pct)) / 100;
+}
+
+function streamColors(name) {
+  const k = classifyDrink(name);
+  if (k === "hot_milk" || k === "cold_milk") return ["#f6f1e8", "#d8d0c2", "rgba(246,241,232,0.45)"];
+  if (k === "water" || k === "tea")          return ["#bae6fd", "#7dd3fc", "rgba(125,211,252,0.5)"];
+  return ["#e0a04a", "#8a5226", "rgba(217,146,58,0.45)"];
+}
+
+// ── Icons ────────────────────────────────────────────────────────────────────
+const ICON_BEAN  = `<svg viewBox="0 0 12 12"><ellipse cx="6" cy="6" rx="3.2" ry="4.6" transform="rotate(35 6 6)" fill="#c79a63"/><path d="M3.6 8.4C5.4 7 6.6 5 8.4 3.6" stroke="#1b1410" stroke-width="0.9" fill="none"/></svg>`;
+const ICON_MILK  = `<svg viewBox="0 0 12 12"><path d="M6 1.2C4.2 3.6 3 5 3 7a3 3 0 0 0 6 0c0-2-1.2-3.4-3-5.8z" fill="#e8eef8"/></svg>`;
+const ICON_WATER = `<svg viewBox="0 0 12 12"><path d="M6 1.2C4.2 3.6 3 5 3 7a3 3 0 0 0 6 0c0-2-1.2-3.4-3-5.8z" fill="#7dd3fc"/></svg>`;
+const ICON_CUP   = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h11v4.5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 14.5zM16 11.5h1.4a2.2 2.2 0 0 1 0 4.4H16M8.5 3.5c-.8 1 .8 1.8 0 3M12.5 3.5c-.8 1 .8 1.8 0 3"/></svg>`;
+const ICON_STOP  = `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>`;
+const ICON_POWER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v8M7.2 6.6a7 7 0 1 0 9.6 0"/></svg>`;
+
+function tileMeta(name) {
+  const k = classifyDrink(name);
+  if (k === "water" || k === "tea") return ICON_WATER;
+  if (k === "hot_milk" || k === "cold_milk") return ICON_MILK;
+  if (["cappuccino", "layered_milk", "cold_milk_coffee"].includes(k)) return ICON_BEAN + ICON_MILK;
+  return ICON_BEAN;
+}
+
+// ── Card element ─────────────────────────────────────────────────────────────
 class DeLonghiCoffeeCard extends HTMLElement {
   static getStubConfig(hass) {
     const states = hass?.states || {};
     return {
       title: "De'Longhi Eletta Ultra",
-      power_entity: findDeLonghiEntity(states, /(ein_aus|power)$/, "switch"),
-      status_entity: findDeLonghiEntity(states, /_status$/, "sensor"),
-      recipe_entity: findDeLonghiEntity(states, /_(getrank|recipe)$/, "select"),
-      profile_entity: findDeLonghiEntity(states, /_(profil|profile)$/, "select"),
-      brew_entity: findDeLonghiEntity(states, /_(zubereiten|brew)$/, "button"),
-      stop_entity: findDeLonghiEntity(states, /_(zubereitung_stoppen|stop_brew)$/, "button"),
-      descale_entity: findDeLonghiEntity(states, /_(entkalkungsstand|descale_pct)$/, "sensor"),
-      filter_entity: findDeLonghiEntity(states, /_(wasserfilter_stand|filter_pct)$/, "sensor"),
-      grounds_entity: findDeLonghiEntity(states, /_(kaffeesatz_behalter|grounds_pct)$/, "sensor"),
-      brews_entity: findDeLonghiEntity(states, /_(bezuge_gesamt|brew_count)$/, "sensor"),
-      hot_frother_entity: findDeLonghiEntity(
-        states,
-        /_(warmer_milchaufschaumer_angeschlossen|hot_frother)$/,
-        "binary_sensor"
-      ),
-      cold_frother_entity: findDeLonghiEntity(
-        states,
-        /_(kalter_milchaufschaumer_angeschlossen|cold_frother)$/,
-        "binary_sensor"
-      ),
+      variant: "silber",
+      power_entity:        findDeLonghiEntity(states, /(ein_aus|power)$/,                        "switch"),
+      status_entity:       findDeLonghiEntity(states, /_status$/,                                "sensor"),
+      recipe_entity:       findDeLonghiEntity(states, /_(getrank|recipe)$/,                      "select"),
+      profile_entity:      findDeLonghiEntity(states, /_(profil|profile)$/,                      "select"),
+      brew_entity:         findDeLonghiEntity(states, /_(zubereiten|brew)$/,                     "button"),
+      stop_entity:         findDeLonghiEntity(states, /_(zubereitung_stoppen|stop_brew)$/,       "button"),
+      descale_entity:      findDeLonghiEntity(states, /_(entkalkungsstand|descale_pct)$/,        "sensor"),
+      filter_entity:       findDeLonghiEntity(states, /_(wasserfilter_stand|filter_pct)$/,       "sensor"),
+      grounds_entity:      findDeLonghiEntity(states, /_(kaffeesatz_behalter|grounds_pct)$/,     "sensor"),
+      brews_entity:        findDeLonghiEntity(states, /_(bezuge_gesamt|brew_count)$/,            "sensor"),
+      hot_frother_entity:  findDeLonghiEntity(states, /_(warmer_milchaufschaumer_angeschlossen|hot_frother)$/,  "binary_sensor"),
+      cold_frother_entity: findDeLonghiEntity(states, /_(kalter_milchaufschaumer_angeschlossen|cold_frother)$/, "binary_sensor"),
     };
   }
 
   static getConfigForm() {
     return {
       schema: [
-        { name: "title", selector: { text: {} } },
-        { name: "power_entity", selector: { entity: { domain: "switch" } } },
-        { name: "status_entity", selector: { entity: { domain: "sensor" } } },
-        { name: "recipe_entity", selector: { entity: { domain: "select" } } },
-        { name: "profile_entity", selector: { entity: { domain: "select" } } },
-        { name: "brew_entity", selector: { entity: { domain: "button" } } },
-        { name: "stop_entity", selector: { entity: { domain: "button" } } },
-        { name: "descale_entity", selector: { entity: { domain: "sensor" } } },
-        { name: "filter_entity", selector: { entity: { domain: "sensor" } } },
-        { name: "grounds_entity", selector: { entity: { domain: "sensor" } } },
-        { name: "brews_entity", selector: { entity: { domain: "sensor" } } },
-        { name: "hot_frother_entity", selector: { entity: { domain: "binary_sensor" } } },
+        { name: "title",   selector: { text: {} } },
+        { name: "variant", selector: { select: { options: ["silber", "titan", "schwarz"] } } },
+        { name: "power_entity",        selector: { entity: { domain: "switch" } } },
+        { name: "status_entity",       selector: { entity: { domain: "sensor" } } },
+        { name: "recipe_entity",       selector: { entity: { domain: "select" } } },
+        { name: "profile_entity",      selector: { entity: { domain: "select" } } },
+        { name: "brew_entity",         selector: { entity: { domain: "button" } } },
+        { name: "stop_entity",         selector: { entity: { domain: "button" } } },
+        { name: "descale_entity",      selector: { entity: { domain: "sensor" } } },
+        { name: "filter_entity",       selector: { entity: { domain: "sensor" } } },
+        { name: "grounds_entity",      selector: { entity: { domain: "sensor" } } },
+        { name: "brews_entity",        selector: { entity: { domain: "sensor" } } },
+        { name: "hot_frother_entity",  selector: { entity: { domain: "binary_sensor" } } },
         { name: "cold_frother_entity", selector: { entity: { domain: "binary_sensor" } } },
       ],
     };
@@ -208,20 +200,18 @@ class DeLonghiCoffeeCard extends HTMLElement {
     this._carouselTouching = false;
     this._currentRecipeRef = "Espresso";
     this._isIdleRef = false;
+    this._lastCenteredRecipe = "";
+    this._brewKey = "";
   }
 
   setConfig(config) {
-    if (!config) {
-      throw new Error("Invalid configuration");
-    }
+    if (!config) throw new Error("Invalid configuration");
     this._config = { ...config };
     this._lastSig = "";
     this._render();
   }
 
-  getCardSize() {
-    return 5;
-  }
+  getCardSize() { return 5; }
 
   set hass(hass) {
     this._hass = hass;
@@ -229,10 +219,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const stub = DeLonghiCoffeeCard.getStubConfig(hass);
     let patched = false;
     for (const [k, v] of Object.entries(stub)) {
-      if (!this._config[k] && v) {
-        this._config[k] = v;
-        patched = true;
-      }
+      if (!this._config[k] && v) { this._config[k] = v; patched = true; }
     }
     const sig = this._buildSignature();
     if (patched || sig !== this._lastSig) {
@@ -244,18 +231,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
   _watchedEntities() {
     const c = this._config;
     return [
-      c.power_entity,
-      c.status_entity,
-      c.recipe_entity,
-      c.profile_entity,
-      c.brew_entity,
-      c.stop_entity,
-      c.descale_entity,
-      c.filter_entity,
-      c.grounds_entity,
-      c.brews_entity,
-      c.hot_frother_entity,
-      c.cold_frother_entity,
+      c.power_entity, c.status_entity, c.recipe_entity, c.profile_entity,
+      c.brew_entity, c.stop_entity, c.descale_entity, c.filter_entity,
+      c.grounds_entity, c.brews_entity, c.hot_frother_entity, c.cold_frother_entity,
     ].filter(Boolean);
   }
 
@@ -264,8 +242,8 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const parts = this._watchedEntities().map((eid) => {
       const st = this._hass.states[eid];
       if (!st) return `${eid}:missing`;
-      const attrs = st.attributes || {};
-      return `${eid}:${st.state}:${attrs.current_mode ?? ""}:${attrs.step_description || ""}:${attrs.beverage_dispensing_pct || ""}:${attrs.function_progress || ""}:${(attrs.options || []).length}`;
+      const a = st.attributes || {};
+      return `${eid}:${st.state}:${a.current_mode ?? ""}:${a.step_description || ""}:${a.beverage_dispensing_pct || ""}:${a.function_progress || ""}:${(a.options || []).length}`;
     });
     const alarms = Object.entries(this._hass.states)
       .filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
@@ -282,519 +260,298 @@ class DeLonghiCoffeeCard extends HTMLElement {
     return eid && this._hass ? this._hass.states[eid] : undefined;
   }
 
+  // ── Shell (CSS + HTML structure) ────────────────────────────────────────────
   _ensureShell() {
     if (this._shellBuilt || !this.shadowRoot) return;
     this._shellBuilt = true;
-    this.shadowRoot.innerHTML = `
-      <style>
-        :host { display: block; }
-        ha-card {
-          overflow: hidden;
-          border-radius: 18px;
-          padding: 0;
-          background: linear-gradient(180deg, #2b2927 0%, #211f1d 100%);
-          color: #f3f1ee;
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-        }
-        .fascia {
-          background: linear-gradient(180deg, #101215 0%, #191c21 100%);
-          padding: 14px 16px 12px;
-          display: grid;
-          grid-template-columns: 44px 1fr 44px;
-          align-items: center;
-          gap: 10px;
-        }
-        .lattecrema-ring {
-          width: 38px;
-          height: 38px;
-          border-radius: 50%;
-          border: 2px dotted var(--lc-color, rgba(255,255,255,0.16));
-          box-shadow: var(--lc-glow, none);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 9px;
-          font-weight: 700;
-          letter-spacing: 0.4px;
-          color: var(--lc-text, #6b7280);
-          transition: all 0.3s ease;
-        }
-        .lattecrema-ring.busy { animation: spinGlow 4s linear infinite; }
-        @keyframes spinGlow {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-        .tft {
-          background: var(--tft-bg, #090b0e);
-          border: 1px solid var(--tft-border, rgba(255,255,255,0.08));
-          border-radius: 10px;
-          padding: 8px 12px;
-          text-align: center;
-          box-shadow: inset 0 0 12px rgba(0,0,0,0.6);
-          transition: border-color 0.3s ease;
-        }
-        .tft-title {
-          font-size: 13px;
-          font-weight: 600;
-          color: var(--tft-title-color, #f8fafc);
-          letter-spacing: 0.2px;
-        }
-        .tft-status {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-          margin-top: 3px;
-          font-size: 12px;
-          color: var(--tft-status-color, #d1d5db);
-        }
-        .dot {
-          width: 7px;
-          height: 7px;
-          border-radius: 50%;
-          background: var(--status-color, #9ca3af);
-          box-shadow: 0 0 6px var(--status-color, #9ca3af);
-        }
-        .dot.busy { animation: pulse 1.2s ease-in-out infinite; }
-        @keyframes pulse {
-          0%, 100% { opacity: 1; transform: scale(1); }
-          50% { opacity: 0.45; transform: scale(0.8); }
-        }
-        .tft-bar {
-          margin-top: 6px;
-          height: 4px;
-          border-radius: 999px;
-          background: rgba(255,255,255,0.1);
-          overflow: hidden;
-        }
-        .tft-bar-fill {
-          height: 100%;
-          border-radius: 999px;
-          background: linear-gradient(90deg, #d97706, #fbbf24);
-          transition: width 0.35s ease;
-        }
-        .power-btn {
-          width: 38px;
-          height: 38px;
-          border-radius: 50%;
-          border: 1px solid var(--pwr-border, rgba(255,255,255,0.15));
-          background: var(--pwr-bg, rgba(255,255,255,0.03));
-          color: var(--pwr-color, #6b7280);
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          justify-self: end;
-          transition: transform 0.15s ease, background 0.2s ease;
-        }
-        .power-btn:active { transform: scale(0.92); }
-        .chrome-trim {
-          height: 5px;
-          background: linear-gradient(90deg, #5c5852 0%, #c8c3bc 25%, #f5f2ed 50%, #c8c3bc 75%, #5c5852 100%);
-        }
-        .machine-front {
-          position: relative;
-          background: linear-gradient(90deg, #75706a 0%, #8f8982 22%, #9a948d 50%, #8b857e 78%, #6c6761 100%);
-          padding-bottom: 18px;
-          overflow: hidden;
-        }
-        .front-seam-right {
-          position: absolute;
-          top: 32px;
-          bottom: 18px;
-          right: 22%;
-          width: 1px;
-          background: rgba(0, 0, 0, 0.28);
-          box-shadow: 1px 0 0 rgba(255, 255, 255, 0.14);
-          pointer-events: none;
-        }
-        .spout-head {
-          position: relative;
-          width: 72px;
-          height: 44px;
-          margin: 0 auto;
-          background: linear-gradient(90deg, #4b4743 0%, #e5e0d8 32%, #ffffff 50%, #b4aea6 72%, #4b4743 100%);
-          border-radius: 0 0 10px 10px;
-          box-shadow: 0 4px 10px rgba(0,0,0,0.45);
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: space-between;
-          padding: 5px 4px 3px;
-          z-index: 4;
-        }
-        .spout-brand {
-          font-size: 7px;
-          font-weight: 800;
-          letter-spacing: 0.5px;
-          color: #18181b;
-          background: rgba(255,255,255,0.55);
-          padding: 1px 5px;
-          border-radius: 3px;
-          text-transform: uppercase;
-        }
-        .spout-sub { font-size: 6px; font-weight: 700; letter-spacing: 0.7px; color: #27272a; }
-        .spout-nozzles { display: flex; gap: 12px; }
-        .nozzle { width: 5px; height: 4px; background: #18181b; border-radius: 0 0 3px 3px; }
-        .carafe {
-          position: absolute;
-          left: 14px;
-          top: 12px;
-          width: 44px;
-          height: 112px;
-          z-index: 3;
-          pointer-events: none;
-          animation: carafeIn 0.25s ease-out;
-        }
-        @keyframes carafeIn {
-          from { opacity: 0; transform: translateX(-8px); }
-          to { opacity: 1; transform: translateX(0); }
-        }
-        .carafe-lid {
-          height: 22px;
-          border-radius: 6px 6px 2px 2px;
-          background: linear-gradient(90deg, #18181b 0%, #3f3f46 50%, #18181b 100%);
-          border-top: 2px solid var(--carafe-accent, #38bdf8);
-          position: relative;
-        }
-        .carafe-tube {
-          position: absolute;
-          right: -13px;
-          top: 12px;
-          width: 15px;
-          height: 24px;
-          border-right: 4px solid #d4d4d8;
-          border-top: 4px solid #3f3f46;
-          border-radius: 0 8px 0 0;
-          transform: rotate(12deg);
-        }
-        .carafe-body {
-          height: 88px;
-          border-radius: 2px 2px 6px 6px;
-          background: linear-gradient(180deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.12) 45%, rgba(248,250,252,0.72) 45%, rgba(226,232,240,0.85) 100%);
-          border: 1px solid rgba(255,255,255,0.45);
-          box-shadow: inset 0 0 6px rgba(0,0,0,0.2);
-        }
-        .zone-warn {
-          position: absolute;
-          z-index: 5;
-          font-size: 10px;
-          font-weight: 700;
-          padding: 3px 7px;
-          border-radius: 8px;
-          background: rgba(185, 28, 28, 0.92);
-          color: #fff;
-          border: 1px solid rgba(254, 202, 202, 0.7);
-          box-shadow: 0 2px 8px rgba(0,0,0,0.45);
-          display: inline-flex;
-          align-items: center;
-          gap: 3px;
-          animation: pulse 1.3s ease-in-out infinite;
-        }
-        .zone-water { right: 10px; top: 54px; }
-        .zone-grounds { left: 50%; transform: translateX(-50%); bottom: 24px; }
-        .zone-tray { left: 10px; bottom: 2px; font-size: 9px; padding: 2px 6px; }
-        .spout-stage {
-          position: relative;
-          min-height: 98px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-        }
-        .stage-carousel {
-          width: 100%;
-          padding: 6px 0 4px;
-          box-sizing: border-box;
-          transition: opacity 0.25s ease, filter 0.25s ease;
-        }
-        .stage-carousel.locked {
-          opacity: 0.42;
-          filter: grayscale(0.35);
-          pointer-events: none;
-        }
-        .rinse-label {
-          margin-top: 10px;
-          font-size: 11px;
-          font-weight: 600;
-          color: #bae6fd;
-          background: rgba(14, 116, 144, 0.45);
-          border: 1px solid rgba(125, 211, 252, 0.35);
-          padding: 3px 10px;
-          border-radius: 999px;
-        }
-        .stage-brew {
-          position: relative;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: flex-end;
-        }
-        .streams {
-          position: relative;
-          display: flex;
-          gap: 10px;
-          height: 24px;
-        }
-        .stream {
-          width: 3px;
-          height: 100%;
-          background: linear-gradient(180deg, #d99b52 0%, #6f3e19 100%);
-          border-radius: 2px;
-          animation: pour 0.55s linear infinite;
-        }
-        .stream.rinse {
-          background: linear-gradient(180deg, rgba(186,230,253,0.9) 0%, rgba(125,211,252,0.4) 100%);
-        }
-        @keyframes pour {
-          0% { transform: scaleY(0.85) translateY(-2px); opacity: 0.9; }
-          50% { transform: scaleY(1.05) translateY(1px); opacity: 1; }
-          100% { transform: scaleY(0.85) translateY(-2px); opacity: 0.9; }
-        }
-        .stage-glass {
-          position: relative;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-        }
-        .steam-wrap {
-          display: flex;
-          gap: 5px;
-          height: 14px;
-          margin-bottom: -2px;
-        }
-        .steam {
-          width: 3px;
-          height: 12px;
-          border-radius: 50%;
-          background: rgba(255, 255, 255, 0.35);
-          filter: blur(1px);
-          animation: steamRise 2.2s ease-in-out infinite;
-        }
-        .steam:nth-child(2) { animation-delay: 0.6s; }
-        .steam:nth-child(3) { animation-delay: 1.2s; }
-        @keyframes steamRise {
-          0% { transform: translateY(4px) scaleX(1); opacity: 0; }
-          40% { opacity: 0.55; }
-          100% { transform: translateY(-9px) scaleX(1.5); opacity: 0; }
-        }
-        .stage-glass .drink-svg {
-          width: 54px;
-          height: 54px;
-          filter: drop-shadow(0 3px 6px rgba(0,0,0,0.55));
-        }
-        .drip-grate {
-          position: absolute;
-          bottom: 0;
-          left: 0;
-          right: 0;
-          height: 16px;
-          background: repeating-linear-gradient(90deg, #a8a29e 0px, #a8a29e 5px, #18181b 5px, #18181b 9px);
-          border-top: 2px solid #e7e5e4;
-          box-shadow: inset 0 -6px 0 #141416;
-        }
-        .drink-carousel {
-          display: flex;
-          gap: 8px;
-          overflow-x: auto;
-          scroll-snap-type: x mandatory;
-          -webkit-overflow-scrolling: touch;
-          scrollbar-width: none;
-          padding: 4px calc(50% - 39px) 6px;
-          width: 100%;
-          box-sizing: border-box;
-        }
-        .drink-carousel::-webkit-scrollbar { display: none; }
-        .drink-tile {
-          flex: 0 0 78px;
-          scroll-snap-align: center;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: flex-start;
-          gap: 5px;
-          padding: 8px 6px 7px;
-          border-radius: 12px;
-          border: 1px solid rgba(255,255,255,0.08);
-          background: rgba(15, 17, 22, 0.55);
-          color: #d6d3cd;
-          cursor: pointer;
-          transition: transform 0.14s ease, border-color 0.2s ease, background 0.2s ease;
-        }
-        .drink-tile:active { transform: scale(0.95); }
-        .drink-tile.active {
-          border-color: #c79a63;
-          background: linear-gradient(180deg, rgba(199,154,99,0.22) 0%, rgba(30,24,18,0.85) 100%);
-          box-shadow: 0 0 12px rgba(199,154,99,0.25);
-          color: #fff7ed;
-        }
-        .drink-svg {
-          width: 44px;
-          height: 44px;
-          display: block;
-          filter: drop-shadow(0 2px 4px rgba(0,0,0,0.45));
-        }
-        .drink-name {
-          font-size: 11px;
-          line-height: 1.15;
-          text-align: center;
-          font-weight: 500;
-          display: -webkit-box;
-          -webkit-line-clamp: 2;
-          -webkit-box-orient: vertical;
-          overflow: hidden;
-          word-break: break-word;
-        }
-        .body {
-          padding: 14px 16px 16px;
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-        .alarms { display: flex; flex-wrap: wrap; gap: 6px; }
-        .alarm-chip {
-          font-size: 12px;
-          padding: 4px 10px;
-          border-radius: 999px;
-          background: rgba(239, 68, 68, 0.2);
-          color: #fca5a5;
-          border: 1px solid rgba(239, 68, 68, 0.35);
-          font-weight: 500;
-        }
-        .selector-row { display: flex; gap: 8px; align-items: center; }
-        select.recipe-select {
-          flex: 1;
-          min-width: 0;
-          padding: 10px 12px;
-          border-radius: 10px;
-          border: 1px solid rgba(255,255,255,0.14);
-          background: #171615;
-          color: #f3f1ee;
-          font-size: 14px;
-          font-family: inherit;
-        }
-        select.profile-select {
-          width: 72px;
-          flex-shrink: 0;
-          padding: 10px 8px;
-          border-radius: 10px;
-          border: 1px solid rgba(255,255,255,0.14);
-          background: #171615;
-          color: #e6c79c;
-          font-size: 14px;
-          font-weight: 600;
-          font-family: inherit;
-          text-align: center;
-        }
-        select.recipe-select:disabled,
-        select.profile-select:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
-        .action-btn {
-          width: 100%;
-          padding: 12px 16px;
-          border-radius: 12px;
-          border: none;
-          font-size: 14px;
-          font-weight: 600;
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 8px;
-          font-family: inherit;
-          transition: transform 0.12s ease, filter 0.15s ease;
-        }
-        .action-btn:active:not(:disabled) { transform: scale(0.985); }
-        .action-btn.brew {
-          background: linear-gradient(135deg, #c79a63 0%, #a1713b 100%);
-          color: #14110f;
-          box-shadow: 0 4px 14px rgba(199, 154, 99, 0.25);
-        }
-        .action-btn.stop {
-          background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
-          color: #fff;
-        }
-        .action-btn:disabled {
-          background: rgba(255,255,255,0.08);
-          color: #78716c;
-          cursor: not-allowed;
-        }
-        .meters {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 10px;
-          padding-top: 10px;
-          border-top: 1px solid rgba(255,255,255,0.08);
-        }
-        .meter-head {
-          display: flex;
-          justify-content: space-between;
-          font-size: 11px;
-          color: #a8a29e;
-          margin-bottom: 4px;
-        }
-        .meter-val { font-weight: 600; color: #f3f1ee; }
-        .meter-track {
-          height: 5px;
-          border-radius: 999px;
-          background: rgba(255,255,255,0.1);
-          overflow: hidden;
-        }
-        .meter-fill { height: 100%; border-radius: 999px; }
-        .meter-fill.ok { background: #4ade80; }
-        .meter-fill.warn { background: #fbbf24; }
-        .meter-fill.crit { background: #f87171; }
-        .footer {
-          font-size: 11px;
-          color: #a8a29e;
-          display: flex;
-          justify-content: space-between;
-        }
-      </style>
-      <ha-card id="card-root">
-        <div id="fascia-slot"></div>
-        <div class="chrome-trim"></div>
-        <div class="machine-front">
-          <div class="front-seam-right"></div>
-          <div id="front-overlays"></div>
-          <div class="spout-head">
-            <div class="spout-brand">De'Longhi</div>
-            <div class="spout-sub">ELETTA ULTRA</div>
-            <div class="spout-nozzles">
-              <div class="nozzle"></div>
-              <div class="nozzle"></div>
-            </div>
-          </div>
-          <div class="spout-stage">
-            <div class="stage-brew" id="stage-brew" style="display:none"></div>
-            <div class="stage-carousel" id="stage-carousel">
-              <div class="drink-carousel" id="drink-carousel"></div>
-            </div>
-          </div>
-          <div class="drip-grate"></div>
-        </div>
-        <div class="body" id="body-slot"></div>
-      </ha-card>
-    `;
 
+    this.shadowRoot.innerHTML = `
+<style>
+  :host { display: block; }
+
+  ha-card {
+    overflow: hidden; border-radius: 16px; color: #f3f1ee;
+    background-image:
+      url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' seed='3' stitchTiles='stitch'/><feColorMatrix type='matrix' values='0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0 0 0 0 1'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>"),
+      linear-gradient(180deg, #1c1d20 0%, #121315 100%);
+    background-blend-mode: soft-light, normal;
+    border: 1px solid rgba(255,255,255,0.06);
+    box-shadow: 0 14px 36px rgba(0,0,0,0.55), 0 2px 4px rgba(0,0,0,0.35);
+  }
+
+  /* ── Schwarze Glasfront ── */
+  .glass {
+    position: relative; padding: 14px 10px 14px;
+    display: grid; grid-template-columns: 54px 1fr 40px; gap: 8px; align-items: center;
+    background:
+      linear-gradient(112deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0.025) 26%, transparent 27%, transparent 64%, rgba(255,255,255,0.05) 65%, transparent 82%),
+      linear-gradient(180deg, #181a1f 0%, #07080a 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.22);
+  }
+
+  /* ── LatteCrema-Ring ── */
+  .lc-ring { position: relative; width: 54px; height: 54px; justify-self: center; }
+  .lc-dots {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 2px dotted var(--lc-color, rgba(255,255,255,0.15));
+    box-shadow: var(--lc-glow, none); transition: all 0.4s ease;
+  }
+  .lc-ring.busy .lc-dots { animation: spinGlow 4s linear infinite; }
+  @keyframes spinGlow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .lc-hot, .lc-cool {
+    position: absolute; left: 0; right: 0; text-align: center;
+    font-size: 6px; font-weight: 700; letter-spacing: 0.9px; transition: color 0.3s ease;
+  }
+  .lc-hot  { top: 9px;    color: var(--lc-hot,  #8b909a); }
+  .lc-cool { bottom: 9px; color: var(--lc-cool, #8b909a); }
+  .lc-name {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-family: Georgia, 'Times New Roman', serif; font-style: italic;
+    font-size: 8.5px; color: var(--lc-text, #e5e7eb); transition: color 0.3s ease;
+  }
+
+  /* ── Touch-Tasten (Power + Zubereiten) ── */
+  .touch-zone { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .touch-btn {
+    width: 38px; height: 38px; border-radius: 50%; padding: 0; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid var(--tb-border, rgba(255,255,255,0.3));
+    background: var(--tb-bg, transparent);
+    color: var(--tb-color, #cfd3da);
+    transition: transform 0.15s ease, background 0.25s ease, border-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease;
+  }
+  .touch-btn:active:not(:disabled) { transform: scale(0.9); }
+  .touch-btn:disabled { cursor: not-allowed; }
+  .touch-btn svg { width: 19px; height: 19px; }
+  #power-btn { --tb-border: var(--pwr-border); --tb-bg: var(--pwr-bg); --tb-color: var(--pwr-color); }
+  #brew-btn  { --tb-border: var(--brw-border); --tb-bg: var(--brw-bg); --tb-color: var(--brw-color); box-shadow: var(--brw-glow, none); }
+
+  /* ── Display (Originaloptik TFT) ── */
+  .display {
+    position: relative; height: 184px; border-radius: 8px; overflow: hidden;
+    background: var(--tft-bg, radial-gradient(120% 90% at 50% 0%, #1c2433 0%, #0b0f16 72%));
+    box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(255,255,255,0.10), inset 0 0 18px rgba(0,0,0,0.55);
+    display: flex; flex-direction: column; transition: box-shadow 0.3s ease;
+  }
+  .display::after {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(118deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.015) 34%, transparent 35%);
+  }
+  .display-content { display: flex; flex-direction: column; flex: 1; min-height: 0; transition: opacity 0.4s ease; }
+  .display.off .display-content { opacity: 0; }
+  .display.busy  { box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(245,158,11,0.35), inset 0 0 18px rgba(245,158,11,0.12); }
+  .display.heat  { box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(251,146,60,0.4),  inset 0 0 18px rgba(251,146,60,0.14); }
+  .display.rinse { box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(56,189,248,0.35),  inset 0 0 18px rgba(56,189,248,0.12); }
+
+  /* ── Topbar ── */
+  .topbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; padding: 7px 9px 0; height: 26px; flex: none; }
+  .top-left, .top-right { display: flex; align-items: center; gap: 5px; }
+  .avatar {
+    width: 16px; height: 16px; border-radius: 50%; background: #3b82f6; color: #fff;
+    border: none; cursor: pointer; font-size: 7px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; font-family: inherit;
+    transition: opacity 0.2s ease;
+  }
+  .avatar:disabled { opacity: 0.4; cursor: default; }
+  .ico { width: 11px; height: 11px; color: #9aa3b2; }
+  .status-pill { justify-self: center; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; color: #d1d5db; }
+  .status-pill span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--status-color, #9ca3af); box-shadow: 0 0 6px var(--status-color, #9ca3af); }
+  .dot.busy { animation: pulseDot 1.2s ease-in-out infinite; }
+  @keyframes pulseDot { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.75); } }
+  .maint-dot { width: 6px; height: 6px; border-radius: 50%; background: transparent; }
+  .maint-dot.warn { background: #f59e0b; box-shadow: 0 0 5px #f59e0b; }
+  .maint-dot.crit { background: #ef4444; box-shadow: 0 0 5px #ef4444; animation: pulseDot 1.2s ease-in-out infinite; }
+
+  /* ── Karussell ── */
+  .stage-carousel { flex: 1; display: flex; align-items: center; min-height: 0; transition: opacity 0.3s ease, filter 0.3s ease; }
+  .stage-carousel.locked { opacity: 0.35; filter: grayscale(0.5); pointer-events: none; }
+  .drink-carousel {
+    display: flex; gap: 4px; overflow-x: auto; scroll-snap-type: x mandatory;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    padding: 0 calc(50% - 38px); width: 100%;
+  }
+  .drink-carousel::-webkit-scrollbar { display: none; }
+  .drink-tile {
+    flex: 0 0 76px; scroll-snap-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 10px 2px 7px; border-radius: 12px; border: none;
+    background: transparent; color: #aeb3bd; cursor: pointer;
+    transition: transform 0.14s ease, background 0.2s ease, color 0.2s ease;
+  }
+  .drink-tile:active { transform: scale(0.94); }
+  .drink-tile.active { background: rgba(255,255,255,0.09); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12); }
+  .drink-tile .drink-svg { width: 46px; height: 57px; }
+  .drink-svg { display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.5)); }
+  .drink-name {
+    font-size: 10.5px; line-height: 1.1; text-align: center; font-weight: 500; min-height: 23px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word;
+  }
+  .tile-meta { display: flex; gap: 3px; height: 10px; align-items: center; opacity: 0.8; }
+  .tile-meta svg { width: 10px; height: 10px; }
+
+  /* ── Zubereitung / Spülen / Aufheizen im Display ── */
+  .stage-brew { flex: 1; min-height: 0; display: none; align-items: center; justify-content: center; gap: 20px; padding: 0 16px 8px; animation: fadeIn 0.4s ease-out; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+  .bv-left { position: relative; width: 100px; height: 134px; flex: none; }
+
+  .bv-nozzle {
+    position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 40px; height: 8px;
+    border-radius: 3px 3px 5px 5px; z-index: 3;
+    background: linear-gradient(180deg, #e3e5e8, #8f9296 55%, #2a2b2e 56%, #0a0a0b);
+    box-shadow: 0 2px 5px rgba(0,0,0,0.6); display: flex; justify-content: center; align-items: flex-end; gap: 14px;
+  }
+  .bv-nozzle i { width: 4px; height: 3px; border-radius: 0 0 2px 2px; background: #000; }
+
+  .streams {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 14px; height: 60px; z-index: 2;
+    transition: height 0.35s linear, opacity 0.35s ease;
+  }
+  .stream {
+    width: 3px; height: 100%; border-radius: 0 0 2px 2px;
+    background: linear-gradient(180deg, var(--s1, #d9923a), var(--s2, #8a5226) 50%, var(--s1, #d9923a));
+    background-size: 100% 16px; opacity: 0.92;
+    box-shadow: 0 0 5px var(--sg, rgba(217,146,58,0.45));
+    animation: flow 0.38s linear infinite;
+  }
+  .stream:nth-child(2) { animation-duration: 0.31s; animation-delay: -0.12s; width: 2.5px; }
+  @keyframes flow { to { background-position: 0 16px; } }
+
+  .splash { position: absolute; left: 50%; top: 60px; width: 0; height: 0; z-index: 4; transition: top 0.35s linear, opacity 0.35s ease; }
+  .splash i { position: absolute; left: -7px; top: -2px; width: 14px; height: 5px; border-radius: 50%; border: 1px solid var(--s1, #d9923a); animation: ripple 1.2s ease-out infinite; }
+  .splash i:nth-of-type(2) { animation-delay: 0.6s; }
+  .splash b { position: absolute; left: -1.5px; top: -2px; width: 3px; height: 3px; border-radius: 50%; background: var(--s1, #d9923a); opacity: 0; animation: hop 0.7s ease-out infinite; }
+  @keyframes ripple { 0% { transform: scale(0.3); opacity: 0.95; } 100% { transform: scale(3.6, 2.6); opacity: 0; } }
+  @keyframes hop {
+    0% { transform: translate(0,0); opacity: 0; } 12% { opacity: 1; }
+    50% { transform: translate(var(--dx), -11px); opacity: 1; } 100% { transform: translate(calc(var(--dx) * 1.7), 1px); opacity: 0; }
+  }
+
+  .bv-glass { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 68px; height: 84px; z-index: 1; }
+  .bv-glass .drink-svg { width: 68px; height: 84px; filter: drop-shadow(0 5px 7px rgba(0,0,0,0.5)); }
+  .bv-glass::after { content: ''; position: absolute; bottom: -4px; left: 2px; right: 2px; height: 8px; border-radius: 50%; background: radial-gradient(rgba(0,0,0,0.6), transparent 70%); z-index: -1; }
+
+  .steam-wrap { position: absolute; top: -13px; left: 50%; transform: translateX(-50%); display: flex; gap: 36px; height: 16px; z-index: 5; }
+  .steam { width: 2px; height: 11px; border-radius: 50%; background: rgba(255,255,255,0.4); filter: blur(1.6px); animation: steamRise 2.4s ease-in-out infinite; }
+  .steam:nth-child(2) { animation-delay: 1.1s; height: 13px; }
+  @keyframes steamRise { 0% { transform: translateY(5px) scaleX(1); opacity: 0; } 30% { opacity: 0.55; } 100% { transform: translateY(-12px) scaleX(1.8); opacity: 0; } }
+  .stage-brew.done .streams, .stage-brew.done .splash { opacity: 0; }
+
+  /* Spülen: Abtropfschale */
+  .rv-streams { height: calc(100% - 8px - 20px); }
+  .rv-tray { position: absolute; bottom: 0; left: 50%; margin-left: -46px; width: 92px; height: 20px; }
+  .rv-tray::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 9px; border-radius: 3px 3px 6px 6px; background: linear-gradient(180deg,#3a3c41,#16171a); box-shadow: 0 1px 0 rgba(255,255,255,0.12); }
+  .rv-tray::after { content: ''; position: absolute; left: 4px; right: 4px; bottom: 7px; height: 2px; border-radius: 2px; background: rgba(125,211,252,0.55); animation: level 4s ease-in-out infinite alternate; }
+  @keyframes level { from { height: 1px; opacity: 0.4; } to { height: 4px; opacity: 0.8; } }
+  .rv-tray i { position: absolute; left: 50%; bottom: 7px; width: 14px; height: 5px; margin-left: -7px; border: 1px solid rgba(125,211,252,0.8); border-radius: 50%; animation: ripple 1.5s ease-out infinite; }
+  .rv-tray i:nth-of-type(2) { animation-delay: 0.75s; }
+  .rv-tray b { position: absolute; left: 50%; bottom: 8px; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: #bae6fd; opacity: 0; animation: hop 0.8s ease-out infinite; }
+
+  /* Aufheizen */
+  .heat-svg { position: absolute; inset: 0; margin: auto; width: 96px; height: 124px; }
+  .heat-glow { transform-origin: 40px 66px; animation: heatPulse 1.6s ease-in-out infinite; }
+  @keyframes heatPulse { 0%,100% { opacity: 0.55; transform: scale(0.92); } 50% { opacity: 1; transform: scale(1.08); } }
+  .heat-wave { fill: none; stroke: #fb923c; stroke-width: 2; stroke-linecap: round; opacity: 0; animation: heatRise 1.8s ease-in-out infinite; }
+  .heat-wave:nth-of-type(2) { animation-delay: 0.6s; } .heat-wave:nth-of-type(3) { animation-delay: 1.2s; }
+  @keyframes heatRise { 0% { transform: translateY(8px); opacity: 0; } 40% { opacity: 0.95; } 100% { transform: translateY(-8px); opacity: 0; } }
+  .heat-water { animation: heatWater 1.6s ease-in-out infinite alternate; }
+  @keyframes heatWater { from { opacity: 0.35; } to { opacity: 0.7; } }
+
+  /* Rechts: Info-Panel */
+  .bv-right { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; flex: 1; max-width: 132px; }
+  .bv-name  { font-size: 12px; font-weight: 600; color: #e5e7eb; line-height: 1.15; }
+  .bv-pct   { font-size: 38px; font-weight: 700; color: #fbbf24; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 0 14px rgba(251,191,36,0.35); transition: color 0.3s ease; }
+  .bv-pct small { font-size: 14px; font-weight: 600; margin-left: 1px; }
+  .stage-brew.done .bv-pct { color: #4ade80; text-shadow: 0 0 14px rgba(74,222,128,0.4); animation: pop 0.5s ease-out; }
+  @keyframes pop { 0% { transform: scale(0.85); } 60% { transform: scale(1.1); } 100% { transform: scale(1); } }
+  .bv-sub { font-size: 10px; color: #9aa3b2; }
+  .stage-brew.done .bv-sub { color: #4ade80; }
+  .bv-title { font-size: 15px; font-weight: 700; color: #e5e7eb; }
+  .bv-state { font-size: 18px; font-weight: 600; color: #7dd3fc; display: flex; align-items: baseline; gap: 1px; }
+  .bv-state.heat { color: #fb923c; }
+  .bv-state .dots span { animation: blink 1.4s infinite both; }
+  .bv-state .dots span:nth-child(2) { animation-delay: 0.2s; } .bv-state .dots span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes blink { 0%,80%,100% { opacity: 0.15; } 40% { opacity: 1; } }
+  .bv-bar { margin-top: 6px; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; position: relative; }
+  .bv-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg,#d97706,#fbbf24); transition: width 0.4s ease, background 0.3s ease; position: relative; overflow: hidden; }
+  .bv-bar i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.55), transparent); transform: translateX(-100%); animation: shimmer 1.6s linear infinite; }
+  @keyframes shimmer { to { transform: translateX(100%); } }
+  .stage-brew.done .bv-bar i { background: linear-gradient(90deg,#16a34a,#4ade80); }
+  .bv-bar.ind i { width: 42%; position: absolute; background: linear-gradient(90deg, transparent, #38bdf8, transparent); animation: slide 1.5s ease-in-out infinite; transition: none; }
+  .bv-bar.ind.heat i { background: linear-gradient(90deg, transparent, #fb923c, transparent); }
+  .bv-bar.ind i::after { display: none; }
+  @keyframes slide { 0% { left: -42%; } 100% { left: 100%; } }
+
+  /* ── Gebürsteter Metallstreifen ── */
+  .strip {
+    height: 12px;
+    background-image:
+      url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='f'><feTurbulence type='fractalNoise' baseFrequency='0.004 0.95' numOctaves='3' seed='11' stitchTiles='stitch'/><feColorMatrix type='matrix' values='0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0 0 0 0 1'/><feComponentTransfer><feFuncR type='linear' slope='2.2' intercept='-0.6'/><feFuncG type='linear' slope='2.2' intercept='-0.6'/><feFuncB type='linear' slope='2.2' intercept='-0.6'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23f)'/></svg>"),
+      linear-gradient(180deg, var(--m-base, #b7b9bd), var(--m-hi, #d8dadd) 60%, var(--m-base, #b7b9bd));
+    background-blend-mode: soft-light, normal;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.5), inset 0 -1px 0 rgba(0,0,0,0.4), 0 -1px 0 rgba(0,0,0,0.7);
+  }
+
+  /* ── Unterer Bereich ── */
+  .body { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .body:empty { display: none; }
+  .alarms { display: flex; flex-wrap: wrap; gap: 6px; }
+  .alarm-chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); font-weight: 500; }
+  .meters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .meter-head { display: flex; justify-content: space-between; font-size: 11px; color: #a8a29e; margin-bottom: 4px; }
+  .meter-val { font-weight: 600; color: #f3f1ee; }
+  .meter-track { height: 5px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .meter-fill { height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+  .meter-fill.ok   { background: linear-gradient(90deg,#16a34a,#4ade80); }
+  .meter-fill.warn { background: linear-gradient(90deg,#d97706,#fbbf24); }
+  .meter-fill.crit { background: linear-gradient(90deg,#dc2626,#f87171); }
+  .footer { font-size: 11px; color: #6b7280; display: flex; justify-content: space-between; }
+</style>
+
+<ha-card id="card-root">
+  <div class="glass">
+    <div class="lc-ring" id="lc-ring">
+      <div class="lc-dots"></div>
+      <div class="lc-hot">HOT</div>
+      <div class="lc-name">LatteCrema</div>
+      <div class="lc-cool">COOL</div>
+    </div>
+    <div class="display" id="display">
+      <div class="display-content">
+        <div class="topbar">
+          <div class="top-left"><button class="avatar" id="avatar" title="Profil wechseln">P1</button></div>
+          <div class="status-pill"><span class="dot" id="dot"></span><span id="status-label">Bereit</span></div>
+          <div class="top-right">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg>
+            <span class="maint-dot" id="maint-dot"></span>
+          </div>
+        </div>
+        <div class="stage-carousel" id="stage-carousel"><div class="drink-carousel" id="drink-carousel"></div></div>
+        <div class="stage-brew" id="stage-brew"></div>
+      </div>
+    </div>
+    <div class="touch-zone">
+      <button class="touch-btn" id="power-btn" title="Ein / Aus">${ICON_POWER}</button>
+      <button class="touch-btn" id="brew-btn" title="Zubereiten">${ICON_CUP}</button>
+    </div>
+  </div>
+  <div class="strip"></div>
+  <div class="body" id="body-slot"></div>
+</ha-card>`;
+
+    // ── Event handlers ───────────────────────────────
     const carousel = this.shadowRoot.getElementById("drink-carousel");
     if (carousel) {
       let snapTimer = null;
       const handleSwipeStop = () => {
         if (this._carouselTouching || !this._isIdleRef) return;
         const mid = carousel.scrollLeft + carousel.clientWidth / 2;
-        let bestTile = null;
-        let bestDist = Infinity;
+        let bestTile = null, bestDist = Infinity;
         carousel.querySelectorAll(".drink-tile").forEach((tile) => {
-          const tileMid = tile.offsetLeft + tile.offsetWidth / 2;
-          const dist = Math.abs(tileMid - mid);
-          if (dist < bestDist) {
-            bestDist = dist;
-            bestTile = tile;
-          }
+          const dist = Math.abs(tile.offsetLeft + tile.offsetWidth / 2 - mid);
+          if (dist < bestDist) { bestDist = dist; bestTile = tile; }
         });
         const picked = bestTile?.getAttribute("data-quick");
         if (picked && picked !== this._currentRecipeRef && this._config.recipe_entity) {
@@ -802,79 +559,162 @@ class DeLonghiCoffeeCard extends HTMLElement {
           this._pendingUntil = Date.now() + 2500;
           this._skipNextCenter = true;
           this._lastCenteredRecipe = picked;
-          this._callService("select", "select_option", {
-            entity_id: this._config.recipe_entity,
-            option: picked,
-          });
+          this._callService("select", "select_option", { entity_id: this._config.recipe_entity, option: picked });
           this._render();
         }
       };
+      carousel.addEventListener("touchstart",  () => { this._carouselTouching = true; clearTimeout(snapTimer); }, { passive: true });
+      carousel.addEventListener("touchend",    () => { this._carouselTouching = false; clearTimeout(snapTimer); snapTimer = setTimeout(handleSwipeStop, 260); }, { passive: true });
+      carousel.addEventListener("scroll",      () => { if (this._carouselTouching) return; clearTimeout(snapTimer); snapTimer = setTimeout(handleSwipeStop, 240); }, { passive: true });
+      carousel.addEventListener("wheel", (ev) => { if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) { ev.preventDefault(); carousel.scrollLeft += ev.deltaY; } }, { passive: false });
+    }
 
-      carousel.addEventListener("touchstart", () => {
-        this._carouselTouching = true;
-        clearTimeout(snapTimer);
-      }, { passive: true });
-      carousel.addEventListener("touchend", () => {
-        this._carouselTouching = false;
-        clearTimeout(snapTimer);
-        snapTimer = setTimeout(handleSwipeStop, 260);
-      }, { passive: true });
-      carousel.addEventListener("scroll", () => {
-        if (this._carouselTouching) return;
-        clearTimeout(snapTimer);
-        snapTimer = setTimeout(handleSwipeStop, 240);
-      }, { passive: true });
-      carousel.addEventListener("wheel", (ev) => {
-        if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
-          ev.preventDefault();
-          carousel.scrollLeft += ev.deltaY;
-        }
-      }, { passive: false });
+    this.shadowRoot.getElementById("power-btn")?.addEventListener("click", () => {
+      if (this._config.power_entity) this._callService("switch", "toggle", { entity_id: this._config.power_entity });
+    });
+
+    this.shadowRoot.getElementById("brew-btn")?.addEventListener("click", () => {
+      const c = this._config;
+      if (this._hass?.states[c.status_entity]?.state?.toLowerCase() === "brewing" && c.stop_entity) {
+        this._callService("button", "press", { entity_id: c.stop_entity });
+      } else if (c.brew_entity) {
+        this._callService("button", "press", { entity_id: c.brew_entity });
+      }
+    });
+
+    this.shadowRoot.getElementById("avatar")?.addEventListener("click", () => {
+      if (!this._isIdleRef || !this._config.profile_entity) return;
+      const profileObj = this._stateObj(this._config.profile_entity);
+      const options = profileObj?.attributes?.options || [];
+      if (options.length < 2) return;
+      const cur = profileObj?.state || options[0];
+      const next = options[(options.indexOf(cur) + 1) % options.length];
+      this._callService("select", "select_option", { entity_id: this._config.profile_entity, option: next });
+    });
+  }
+
+  // ── Brew stage renderer (key-diffed to preserve animations) ─────────────────
+  _renderBrewStage(isBrewing, isHeating, isRinsingOff, currentRecipe, fillLevel, statusLabel) {
+    const sb = this.shadowRoot.getElementById("stage-brew");
+    if (!sb) return;
+
+    const mode = isHeating ? "heating" : (isBrewing ? `brew:${currentRecipe}` : (isRinsingOff ? "rinsing_off" : "warming"));
+    if (sb.dataset.key !== mode) {
+      sb.dataset.key = mode;
+      if (isHeating) {
+        sb.innerHTML = `
+          <div class="bv-left">
+            <svg class="heat-svg" viewBox="0 0 80 104" aria-hidden="true">
+              <defs><radialGradient id="hg"><stop offset="0" stop-color="#fb923c" stop-opacity="0.6"/><stop offset="1" stop-color="#fb923c" stop-opacity="0"/></radialGradient></defs>
+              <circle class="heat-glow" cx="40" cy="66" r="38" fill="url(#hg)"/>
+              <rect x="21" y="46" width="38" height="50" rx="11" fill="#1a130f" stroke="#fb923c" stroke-width="1.6"/>
+              <rect class="heat-water" x="23" y="70" width="34" height="24" rx="9" fill="#fb923c"/>
+              <path class="heat-wave" d="M30 40 q-5 -6 0 -12 q5 -6 0 -12"/>
+              <path class="heat-wave" d="M40 40 q-5 -6 0 -12 q5 -6 0 -12"/>
+              <path class="heat-wave" d="M50 40 q-5 -6 0 -12 q5 -6 0 -12"/>
+            </svg>
+          </div>
+          <div class="bv-right">
+            <div class="bv-title">Initialisierung</div>
+            <div class="bv-state heat">Aufheizen<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
+            <div class="bv-bar ind heat"><i></i></div>
+          </div>`;
+      } else if (!isBrewing) {
+        const title = isRinsingOff ? "Ausschalten" : "Initialisierung";
+        sb.innerHTML = `
+          <div class="bv-left" style="--s1:#e0f2fe;--s2:#7dd3fc;--sg:rgba(125,211,252,0.5)">
+            <div class="bv-nozzle"><i></i><i></i></div>
+            <div class="streams rv-streams"><span class="stream"></span><span class="stream"></span></div>
+            <div class="rv-tray"><i></i><i></i><b style="--dx:-9px"></b><b style="--dx:8px;animation-delay:0.3s"></b><b style="--dx:-4px;animation-delay:0.55s"></b></div>
+          </div>
+          <div class="bv-right">
+            <div class="bv-title">${escapeHtml(title)}</div>
+            <div class="bv-state">Spülen<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
+            <div class="bv-bar ind"><i></i></div>
+          </div>`;
+      } else {
+        const [c1, c2, cg] = streamColors(currentRecipe);
+        sb.innerHTML = `
+          <div class="bv-left" style="--s1:${c1};--s2:${c2};--sg:${cg}">
+            <div class="bv-glass">
+              <div class="steam-wrap"><div class="steam"></div><div class="steam"></div></div>
+              <span id="bv-glass-svg"></span>
+            </div>
+            <div class="bv-nozzle"><i></i><i></i></div>
+            <div class="streams" id="bv-streams"><span class="stream"></span><span class="stream"></span></div>
+            <div class="splash" id="bv-splash"><i></i><i></i><b style="--dx:-9px"></b><b style="--dx:8px;animation-delay:0.25s"></b><b style="--dx:-4px;animation-delay:0.45s"></b></div>
+          </div>
+          <div class="bv-right">
+            <div class="bv-name">${escapeHtml(currentRecipe)}</div>
+            <div class="bv-pct"><span id="bv-pct">0</span><small>%</small></div>
+            <div class="bv-sub" id="bv-sub">Zubereitung</div>
+            <div class="bv-bar"><i id="bv-bar" style="width:0%"></i></div>
+          </div>`;
+      }
+    }
+
+    if (isBrewing) {
+      const p = Math.round(fillLevel);
+      const pctEl = sb.querySelector("#bv-pct");
+      const barEl = sb.querySelector("#bv-bar");
+      const subEl = sb.querySelector("#bv-sub");
+      const glEl  = sb.querySelector("#bv-glass-svg");
+      const streamsEl = sb.querySelector("#bv-streams");
+      const splashEl  = sb.querySelector("#bv-splash");
+      if (pctEl) pctEl.textContent = p;
+      if (barEl) barEl.style.width = p + "%";
+      if (subEl) subEl.textContent = p >= 100 ? "Fertig" : "Zubereitung";
+      sb.classList.toggle("done", p >= 100);
+      if (glEl)  glEl.innerHTML = renderDrinkGlass(currentRecipe, p, "stage");
+      const len = Math.max(8, (BV.H - BV.G) + (surfaceY(currentRecipe, p) - BV.Y0) * BV.SCALE - BV.N);
+      if (streamsEl) streamsEl.style.height = len + "px";
+      if (splashEl)  splashEl.style.top = (BV.N + len) + "px";
+    } else {
+      sb.classList.remove("done");
     }
   }
 
+  // ── Main render ──────────────────────────────────────────────────────────────
   _render() {
     if (!this.shadowRoot) return;
     this._ensureShell();
 
     const c = this._config;
-    const statusObj = this._stateObj(c.status_entity);
-    const powerObj = this._stateObj(c.power_entity);
-    const recipeObj = this._stateObj(c.recipe_entity);
+    const statusObj  = this._stateObj(c.status_entity);
+    const powerObj   = this._stateObj(c.power_entity);
+    const recipeObj  = this._stateObj(c.recipe_entity);
     const profileObj = this._stateObj(c.profile_entity);
     const descaleObj = this._stateObj(c.descale_entity);
-    const filterObj = this._stateObj(c.filter_entity);
+    const filterObj  = this._stateObj(c.filter_entity);
     const groundsObj = this._stateObj(c.grounds_entity);
-    const brewsObj = this._stateObj(c.brews_entity);
-    const hotFrotherObj = this._stateObj(c.hot_frother_entity);
+    const brewsObj   = this._stateObj(c.brews_entity);
+    const hotFrotherObj  = this._stateObj(c.hot_frother_entity);
     const coldFrotherObj = this._stateObj(c.cold_frother_entity);
 
-    const hasHotFrother = hotFrotherObj?.state === "on";
+    const hasHotFrother  = hotFrotherObj?.state  === "on";
     const hasColdFrother = coldFrotherObj?.state === "on";
 
-    const status = statusObj?.state || "Unknown";
+    const status    = statusObj?.state || "Unknown";
     const statusLow = status.toLowerCase();
-    const isIdle = statusLow === "idle";
+    const isIdle    = statusLow === "idle";
     const isWarming = ["initialization", "rinsing"].includes(statusLow);
-    const isBusy = ["busy", "rinsing", "initialization", "descaling", "brewing"].includes(statusLow);
-    const isOff = ["standby", "off"].includes(statusLow);
-    const isOn = powerObj ? powerObj.state === "on" : !isOff;
+    const isOff     = ["standby", "off"].includes(statusLow);
+    const isOn      = powerObj ? powerObj.state === "on" : !isOff;
 
-    const step = statusObj?.attributes?.step_description;
-    const stepText = step && step !== "Unknown" ? step : "";
-    const currMode = Number(statusObj?.attributes?.current_mode ?? -1);
-    const isPowerCycle =
-      isWarming ||
-      currMode === 1 ||
-      currMode === 2 ||
-      /rins|init|warm|shut|descale/i.test(stepText);
-    const isBrewing = !isPowerCycle && (statusLow === "brewing" || statusLow === "busy");
-    const isActive = isBrewing || isPowerCycle;
-    this._isIdleRef = isIdle;
+    const stepText  = (() => { const s = statusObj?.attributes?.step_description; return s && s !== "Unknown" ? s : ""; })();
+    const currMode  = Number(statusObj?.attributes?.current_mode ?? -1);
+    const isPowerCycle = isWarming || currMode === 1 || currMode === 2 || /rins|init|warm|shut|descale/i.test(stepText);
+    const isBrewing    = !isPowerCycle && (statusLow === "brewing" || statusLow === "busy");
+    const isHeating    = isPowerCycle && currMode === 1;
+    const isRinsingOff = isPowerCycle && currMode === 2;
+    const isActive     = isBrewing || isPowerCycle;
+    const isBusy       = isActive;
+    this._isIdleRef    = isIdle;
 
-    const dispPct = Number(statusObj?.attributes?.beverage_dispensing_pct ?? 0);
-    const funcPct = Number(statusObj?.attributes?.function_progress ?? 0);
+    const dispPct  = Number(statusObj?.attributes?.beverage_dispensing_pct ?? 0);
+    const funcPct  = Number(statusObj?.attributes?.function_progress ?? 0);
     const progress = dispPct > 0 ? dispPct : funcPct;
+    const fillLevel = isBrewing ? Math.max(0, Math.min(100, progress)) : 0;
 
     const recipes = recipeObj?.attributes?.options || [];
     const entityRecipe = recipeObj?.state || "Espresso";
@@ -883,8 +723,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
     }
     const currentRecipe = this._pendingRecipe || entityRecipe;
     this._currentRecipeRef = currentRecipe;
-    const profiles = profileObj?.attributes?.options || ["1", "2", "3", "4", "5", "6"];
-    const currentProfile = profileObj?.state || "1";
+
+    const profiles       = profileObj?.attributes?.options || [];
+    const currentProfile = profileObj?.state || (profiles[0] || "");
 
     const activeAlarmEntries = this._hass
       ? Object.entries(this._hass.states).filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
@@ -892,321 +733,205 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const activeAlarms = activeAlarmEntries.map(([, st]) =>
       (st.attributes?.friendly_name || "Alarm").replace(/^De'Longhi Coffee Lounge\s*/i, "")
     );
-    const hasWaterWarn = activeAlarmEntries.some(([eid]) => WATER_ALARM_RE.test(eid));
-    const hasWasteWarn = activeAlarmEntries.some(([eid]) => WASTE_ALARM_RE.test(eid));
-    const hasMilkCarafe = isOn && (hasHotFrother || hasColdFrother);
-
-    const meter = (label, obj) => {
-      if (!obj || obj.state === "unknown" || obj.state === "unavailable") return "";
-      const val = Math.max(0, Math.min(100, Math.round(Number(obj.state) || 0)));
-      const cls = val >= 95 ? "crit" : val >= 75 ? "warn" : "ok";
-      return `
-        <div class="meter">
-          <div class="meter-head">
-            <span>${escapeHtml(label)}</span>
-            <span class="meter-val">${val}%</span>
-          </div>
-          <div class="meter-track"><div class="meter-fill ${cls}" style="width:${val}%"></div></div>
-        </div>`;
-    };
-
     const hasAlarm = activeAlarms.length > 0;
-    const statusColor = hasAlarm
-      ? "#ef4444"
-      : isPowerCycle
-      ? "#38bdf8"
-      : isBrewing
-      ? "#f59e0b"
-      : isIdle
-      ? "#22c55e"
-      : "#9ca3af";
 
-    const statusLabel = hasAlarm
-      ? activeAlarms[0]
-      : isPowerCycle
-      ? currMode === 2
-        ? "Ausschalten · Spülen…"
-        : "Initialisierung / Spülen…"
-      : isBrewing
-      ? `${currentRecipe} · ${stepText || "Zubereitung"}${progress > 0 ? ` · ${progress}%` : ""}`
-      : isIdle
-      ? `Bereit · ${currentRecipe}`
-      : isOff
-      ? "Standby"
-      : status;
+    // ── Status label + color ──────────────────────────
+    const statusColor =
+      hasAlarm     ? "#ef4444"  :
+      isHeating    ? "#fb923c"  :
+      isPowerCycle ? "#38bdf8"  :
+      isBrewing    ? "#f59e0b"  :
+      isIdle       ? "#22c55e"  : "#9ca3af";
 
-    const fillLevel = isBrewing ? Math.max(0, Math.min(100, progress)) : 0;
+    const statusLabel =
+      hasAlarm       ? activeAlarms[0] :
+      isHeating      ? "Initialisierung · Aufheizen…" :
+      isPowerCycle   ? (isRinsingOff ? "Ausschalten · Spülen…" : "Initialisierung · Spülen…") :
+      isBrewing      ? `${currentRecipe}${progress > 0 ? ` · ${Math.round(progress)}%` : ""}` :
+      isIdle         ? `Bereit · ${currentRecipe}` :
+      isOff          ? "Standby" : status;
 
-    let lcColor = "rgba(255, 255, 255, 0.16)";
-    let lcTextColor = "#6b7280";
-    let lcGlow = "none";
-    if (isOn) {
-      if (hasHotFrother) {
-        lcColor = "#ef4444";
-        lcTextColor = "#fca5a5";
-        lcGlow = "0 0 10px rgba(239, 68, 68, 0.65)";
-      } else if (hasColdFrother) {
-        lcColor = "#38bdf8";
-        lcTextColor = "#bae6fd";
-        lcGlow = "0 0 10px rgba(56, 189, 248, 0.65)";
-      } else {
-        lcColor = "rgba(248, 250, 252, 0.88)";
-        lcTextColor = "#f8fafc";
-        lcGlow = "0 0 8px rgba(248, 250, 252, 0.45)";
-      }
-    }
-
+    // ── CSS custom properties ─────────────────────────
     const root = this.shadowRoot.getElementById("card-root");
-    if (root) {
-      root.style.setProperty("--lc-color", lcColor);
-      root.style.setProperty("--lc-text", lcTextColor);
-      root.style.setProperty("--lc-glow", lcGlow);
-      root.style.setProperty("--status-color", statusColor);
-      root.style.setProperty("--tft-bg", isOff ? "#090b0e" : "linear-gradient(180deg, #171d26 0%, #0e131a 100%)");
-      root.style.setProperty("--tft-border", isBusy ? "rgba(245, 158, 11, 0.45)" : isIdle ? "rgba(34, 197, 94, 0.3)" : "rgba(255,255,255,0.08)");
-      root.style.setProperty("--tft-title-color", isOff ? "#6b7280" : "#f8fafc");
-      root.style.setProperty("--tft-status-color", isOff ? "#6b7280" : "#d1d5db");
-      root.style.setProperty("--pwr-border", isOn ? "rgba(218, 178, 130, 0.55)" : "rgba(255,255,255,0.15)");
-      root.style.setProperty("--pwr-bg", isOn ? "rgba(218, 178, 130, 0.14)" : "rgba(255,255,255,0.03)");
-      root.style.setProperty("--pwr-color", isOn ? "#e6c79c" : "#6b7280");
-      root.style.setProperty("--carafe-accent", hasHotFrother ? "#ef4444" : "#38bdf8");
+    if (!root) return;
+    const set = (k, v) => root.style.setProperty(k, v);
+
+    // Variant (silber / titan / schwarz)
+    const variantMap = {
+      silber:  { hi: "#d8dadd", base: "#b7b9bd", lo: "#8d9094" },
+      titan:   { hi: "#aaa59e", base: "#8d8983", lo: "#66625d" },
+      schwarz: { hi: "#55585d", base: "#3b3d41", lo: "#25272a" },
+    };
+    const v = variantMap[c.variant] || variantMap.silber;
+    set("--m-hi", v.hi); set("--m-base", v.base); set("--m-lo", v.lo);
+
+    // LC ring
+    if (!isOn) {
+      set("--lc-color", "rgba(255,255,255,0.08)"); set("--lc-text", "#4b4f57");
+      set("--lc-glow", "none"); set("--lc-hot", "#3d4047"); set("--lc-cool", "#3d4047");
+    } else if (hasHotFrother || hasColdFrother) {
+      const frotherBlue = hasColdFrother && !hasHotFrother;
+      const lcc = frotherBlue ? "#38bdf8" : "#ef4444";
+      set("--lc-color", lcc); set("--lc-text", "#f8fafc"); set("--lc-glow", `0 0 10px ${lcc}aa`);
+      set("--lc-hot",  hasHotFrother  ? "#fca5a5" : "#6b7079");
+      set("--lc-cool", hasColdFrother ? "#7dd3fc" : "#6b7079");
+    } else {
+      set("--lc-color", "rgba(248,250,252,0.5)"); set("--lc-text", "#e5e7eb");
+      set("--lc-glow", "none"); set("--lc-hot", "#8b909a"); set("--lc-cool", "#8b909a");
     }
 
-    const fasciaSlot = this.shadowRoot.getElementById("fascia-slot");
-    if (fasciaSlot) {
-      fasciaSlot.innerHTML = `
-        <div class="fascia">
-          <div class="lattecrema-ring ${isBusy ? "busy" : ""}" title="LatteCrema">LC</div>
-          <div class="tft">
-            <div class="tft-title">${escapeHtml(c.title || "De'Longhi Eletta Ultra")}</div>
-            <div class="tft-status">
-              <span class="dot ${isBusy ? "busy" : ""}"></span>
-              <span>${escapeHtml(statusLabel)}</span>
-            </div>
-            ${
-              isBusy
-                ? `<div class="tft-bar"><div class="tft-bar-fill" style="width:${Math.max(6, Math.min(100, progress || 15))}%"></div></div>`
-                : ""
-            }
-          </div>
-          ${
-            c.power_entity
-              ? `<button class="power-btn" id="power-btn" title="Ein / Aus">
-                   <ha-icon icon="mdi:power"></ha-icon>
-                 </button>`
-              : `<div></div>`
-          }
-        </div>`;
-      fasciaSlot.querySelector("#power-btn")?.addEventListener("click", () => {
-        this._callService("switch", "toggle", { entity_id: c.power_entity });
-      });
-    }
+    set("--status-color", statusColor);
+    set("--tft-bg", isOff ? "#050608" : "radial-gradient(120% 90% at 50% 0%, #1c2433 0%, #0b0f16 72%)");
 
-    const frontOverlays = this.shadowRoot.getElementById("front-overlays");
-    if (frontOverlays) {
-      frontOverlays.innerHTML = `
-        ${
-          hasMilkCarafe
-            ? `<div class="carafe" title="${hasHotFrother ? "LatteCrema Hot" : "LatteCrema Cool"}">
-                 <div class="carafe-lid"><div class="carafe-tube"></div></div>
-                 <div class="carafe-body"></div>
-               </div>`
-            : ""
-        }
-        ${hasWaterWarn ? `<div class="zone-warn zone-water">💧 Wasser</div>` : ""}
-        ${hasWasteWarn ? `<div class="zone-warn zone-grounds">☕ Kaffeesatz</div>` : ""}
-        ${hasWasteWarn ? `<div class="zone-warn zone-tray">⚠ Trester</div>` : ""}
-      `;
-    }
+    // Power button
+    const pwrLocked = isPowerCycle || isBrewing;
+    set("--pwr-border", isOn ? "rgba(230,199,156,0.65)" : "rgba(255,255,255,0.18)");
+    set("--pwr-bg",     isOn ? "rgba(218,178,130,0.14)" : "transparent");
+    set("--pwr-color",  isOn ? "#e6c79c" : "#6b7079");
+    const powerBtn = this.shadowRoot.getElementById("power-btn");
+    if (powerBtn) { powerBtn.disabled = pwrLocked; powerBtn.style.opacity = pwrLocked ? "0.45" : "1"; }
 
-    const stageBrew = this.shadowRoot.getElementById("stage-brew");
-    const stageCarousel = this.shadowRoot.getElementById("stage-carousel");
-    const carousel = this.shadowRoot.getElementById("drink-carousel");
-
-    if (stageBrew && stageCarousel) {
+    // Brew button
+    const brewBtn = this.shadowRoot.getElementById("brew-btn");
+    if (brewBtn) {
+      brewBtn.innerHTML = isBrewing ? ICON_STOP : ICON_CUP;
+      brewBtn.title     = isBrewing ? "Zubereitung stoppen" : "Zubereiten";
+      brewBtn.disabled  = !(isIdle || isBrewing);
       if (isBrewing) {
-        stageCarousel.style.display = "none";
-        stageBrew.style.display = "flex";
-        stageBrew.innerHTML = `
-          <div class="streams">
-            <div class="stream"></div>
-            <div class="stream"></div>
-          </div>
-          <div class="stage-glass">
-            <div class="steam-wrap">
-              <div class="steam"></div>
-              <div class="steam"></div>
-              <div class="steam"></div>
-            </div>
-            ${renderDrinkGlass(currentRecipe, fillLevel, "stage")}
-          </div>`;
-      } else if (isPowerCycle) {
-        stageCarousel.style.display = "none";
-        stageBrew.style.display = "flex";
-        stageBrew.innerHTML = `
-          <div class="streams">
-            <div class="stream rinse"></div>
-            <div class="stream rinse"></div>
-          </div>
-          <div class="rinse-label">${escapeHtml(statusLabel)}</div>`;
+        set("--brw-border", "rgba(239,68,68,0.8)"); set("--brw-bg", "rgba(239,68,68,0.18)");
+        set("--brw-color", "#fca5a5"); set("--brw-glow", "0 0 12px rgba(239,68,68,0.35)");
+      } else if (isIdle) {
+        set("--brw-border", "rgba(230,199,156,0.9)");
+        set("--brw-bg", "linear-gradient(135deg, rgba(199,154,99,0.95), rgba(161,113,59,0.95))");
+        set("--brw-color", "#14110f"); set("--brw-glow", "0 0 14px rgba(199,154,99,0.35)");
       } else {
-        stageBrew.style.display = "none";
-        stageCarousel.style.display = recipes.length ? "block" : "none";
+        set("--brw-border", "rgba(255,255,255,0.14)"); set("--brw-bg", "transparent");
+        set("--brw-color", "#4b4f57"); set("--brw-glow", "none");
+      }
+      brewBtn.style.opacity = (isIdle || isBrewing) ? "1" : "0.5";
+    }
+
+    // LC ring animation
+    const lcRing = this.shadowRoot.getElementById("lc-ring");
+    if (lcRing) lcRing.className = "lc-ring" + (isBusy ? " busy" : "");
+
+    // Status pill
+    const dot = this.shadowRoot.getElementById("dot");
+    if (dot) dot.className = "dot" + (isBusy ? " busy" : "");
+    const slEl = this.shadowRoot.getElementById("status-label");
+    if (slEl) slEl.textContent = statusLabel;
+
+    // Display classes
+    const display = this.shadowRoot.getElementById("display");
+    if (display) {
+      display.classList.toggle("off",   isOff);
+      display.classList.toggle("busy",  isBrewing);
+      display.classList.toggle("rinse", isPowerCycle && !isHeating);
+      display.classList.toggle("heat",  isHeating);
+    }
+
+    // Avatar (profile cycling)
+    const avatar = this.shadowRoot.getElementById("avatar");
+    if (avatar) {
+      const pIdx = profiles.indexOf(currentProfile);
+      avatar.textContent = pIdx >= 0 ? `P${pIdx + 1}` : (currentProfile ? `P${currentProfile}` : "P1");
+      avatar.disabled = !isIdle || profiles.length < 2;
+    }
+
+    // Maintenance dot
+    const nums = [descaleObj, filterObj, groundsObj].map(o =>
+      o && o.state !== "unknown" && o.state !== "unavailable" ? Math.round(Number(o.state) || 0) : 0
+    );
+    const worstMaint = Math.max(...nums);
+    const maintDot = this.shadowRoot.getElementById("maint-dot");
+    if (maintDot) {
+      maintDot.className = "maint-dot" + (worstMaint >= 95 ? " crit" : worstMaint >= 75 ? " warn" : "");
+    }
+
+    // ── Stage: Brew/Rinse/Heat vs. Carousel ──────────
+    const stageBrew     = this.shadowRoot.getElementById("stage-brew");
+    const stageCarousel = this.shadowRoot.getElementById("stage-carousel");
+    const carousel      = this.shadowRoot.getElementById("drink-carousel");
+
+    if (isActive) {
+      if (stageCarousel) stageCarousel.style.display = "none";
+      if (stageBrew) {
+        stageBrew.style.display = "flex";
+        this._renderBrewStage(isBrewing, isHeating, isRinsingOff, currentRecipe, fillLevel, statusLabel);
+      }
+    } else {
+      if (stageBrew) { stageBrew.style.display = "none"; stageBrew.dataset.key = ""; stageBrew.innerHTML = ""; }
+      if (stageCarousel) {
+        stageCarousel.style.display = "flex";
         stageCarousel.classList.toggle("locked", !isIdle);
       }
-    }
-
-    if (carousel) {
-      const rSig = recipes.join("|");
-      if (rSig !== this._recipesSig) {
-        this._recipesSig = rSig;
-        carousel.innerHTML = recipes
-          .map(
-            (d) =>
-              `<button class="drink-tile ${d === currentRecipe ? "active" : ""}" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
-                 ${renderDrinkGlass(d, 100, "car")}
-                 <span class="drink-name">${escapeHtml(d)}</span>
-               </button>`
-          )
-          .join("");
-        carousel.querySelectorAll("[data-quick]").forEach((tile) => {
-          tile.addEventListener("click", () => {
-            if (!this._isIdleRef) return;
-            const option = tile.getAttribute("data-quick");
-            if (option && this._config.recipe_entity) {
-              this._pendingRecipe = option;
-              this._pendingUntil = Date.now() + 2500;
-              this._skipNextCenter = false;
-              this._lastCenteredRecipe = null;
-              this._callService("select", "select_option", {
-                entity_id: this._config.recipe_entity,
-                option,
-              });
-              this._render();
-            }
+      // Carousel tiles
+      if (carousel) {
+        const rSig = recipes.join("|");
+        if (rSig !== this._recipesSig) {
+          this._recipesSig = rSig;
+          carousel.innerHTML = recipes.map((d) =>
+            `<button class="drink-tile ${d === currentRecipe ? "active" : ""}" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
+               ${renderDrinkGlass(d, 100, "car")}
+               <span class="drink-name">${escapeHtml(d)}</span>
+               <span class="tile-meta">${tileMeta(d)}</span>
+             </button>`
+          ).join("");
+          carousel.querySelectorAll("[data-quick]").forEach((tile) => {
+            tile.addEventListener("click", () => {
+              if (!this._isIdleRef) return;
+              const option = tile.getAttribute("data-quick");
+              if (option && this._config.recipe_entity) {
+                this._pendingRecipe = option;
+                this._pendingUntil = Date.now() + 2500;
+                this._skipNextCenter = false;
+                this._lastCenteredRecipe = null;
+                this._callService("select", "select_option", { entity_id: this._config.recipe_entity, option });
+                this._render();
+              }
+            });
           });
-        });
-      } else {
-        carousel.querySelectorAll(".drink-tile").forEach((tile) => {
-          tile.classList.toggle("active", tile.getAttribute("data-quick") === currentRecipe);
-        });
-      }
+        } else {
+          carousel.querySelectorAll(".drink-tile").forEach((tile) => {
+            tile.classList.toggle("active", tile.getAttribute("data-quick") === currentRecipe);
+          });
+        }
 
-      if (!isActive) {
-        if (this._skipNextCenter) {
+        if (!this._skipNextCenter) {
+          if (this._lastCenteredRecipe !== currentRecipe && !this._carouselTouching) {
+            this._lastCenteredRecipe = currentRecipe;
+            requestAnimationFrame(() => {
+              const tile = carousel.querySelector(".drink-tile.active");
+              if (!tile) return;
+              const target = tile.offsetLeft - (carousel.clientWidth - tile.offsetWidth) / 2;
+              carousel.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
+            });
+          }
+        } else {
           this._skipNextCenter = false;
           this._lastCenteredRecipe = currentRecipe;
-        } else if (this._lastCenteredRecipe !== currentRecipe && !this._carouselTouching) {
-          this._lastCenteredRecipe = currentRecipe;
-          requestAnimationFrame(() => {
-            const tile = carousel.querySelector(".drink-tile.active");
-            if (!tile) return;
-            const targetLeft = tile.offsetLeft - (carousel.clientWidth - tile.offsetWidth) / 2;
-            carousel.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
-          });
         }
       }
     }
 
+    // ── Body (alarms + meters + footer) ──────────────
     const bodySlot = this.shadowRoot.getElementById("body-slot");
     if (bodySlot) {
+      const meterHtml = (label, obj) => {
+        if (!obj || obj.state === "unknown" || obj.state === "unavailable") return "";
+        const val = Math.max(0, Math.min(100, Math.round(Number(obj.state) || 0)));
+        const cls = val >= 95 ? "crit" : val >= 75 ? "warn" : "ok";
+        return `<div class="meter"><div class="meter-head"><span>${escapeHtml(label)}</span><span class="meter-val">${val}%</span></div><div class="meter-track"><div class="meter-fill ${cls}" style="width:${val}%"></div></div></div>`;
+      };
+      const hasMeters  = descaleObj || filterObj || groundsObj;
+      const hasBrews   = brewsObj && brewsObj.state !== "unknown" && brewsObj.state !== "unavailable";
+      const hasAlarms  = activeAlarms.length > 0;
+
       bodySlot.innerHTML = `
-        ${
-          activeAlarms.length
-            ? `<div class="alarms">${activeAlarms
-                .map((a) => `<span class="alarm-chip">⚠ ${escapeHtml(a)}</span>`)
-                .join("")}</div>`
-            : ""
-        }
-        <div class="selector-row">
-          ${
-            recipes.length
-              ? `<select class="recipe-select" id="recipe-select" ${!isIdle ? "disabled" : ""}>
-                   ${recipes
-                     .map(
-                       (opt) =>
-                         `<option value="${escapeHtml(opt)}" ${
-                           opt === currentRecipe ? "selected" : ""
-                         }>${escapeHtml(opt)}</option>`
-                     )
-                     .join("")}
-                 </select>`
-              : ""
-          }
-          ${
-            c.profile_entity
-              ? `<select class="profile-select" id="profile-select" title="Profil" ${!isIdle ? "disabled" : ""}>
-                   ${profiles
-                     .map(
-                       (p) =>
-                         `<option value="${escapeHtml(p)}" ${
-                           p === currentProfile ? "selected" : ""
-                         }>P${escapeHtml(p)}</option>`
-                     )
-                     .join("")}
-                 </select>`
-              : ""
-          }
-        </div>
-        ${
-          isBrewing && c.stop_entity
-            ? `<button class="action-btn stop" id="stop-btn">
-                 <ha-icon icon="mdi:stop-circle-outline"></ha-icon>
-                 <span>Zubereitung stoppen</span>
-               </button>`
-            : c.brew_entity
-            ? `<button class="action-btn brew" id="brew-btn" ${!isIdle ? "disabled" : ""}>
-                 <ha-icon icon="mdi:coffee"></ha-icon>
-                 <span>${isIdle ? `Zubereiten · ${escapeHtml(currentRecipe)}` : escapeHtml(statusLabel)}</span>
-               </button>`
-            : ""
-        }
-        ${
-          descaleObj || filterObj || groundsObj
-            ? `<div class="meters">
-                 ${meter("Entkalkung", descaleObj)}
-                 ${meter("Filter", filterObj)}
-                 ${meter("Kaffeesatz", groundsObj)}
-               </div>`
-            : ""
-        }
-        ${
-          brewsObj && brewsObj.state !== "unknown" && brewsObj.state !== "unavailable"
-            ? `<div class="footer"><span>Eletta Ultra</span><span>Bezüge gesamt: ${escapeHtml(brewsObj.state)}</span></div>`
-            : ""
-        }
+        ${hasAlarms ? `<div class="alarms">${activeAlarms.map((a) => `<span class="alarm-chip">⚠ ${escapeHtml(a)}</span>`).join("")}</div>` : ""}
+        ${hasMeters ? `<div class="meters">${meterHtml("Entkalkung", descaleObj)}${meterHtml("Filter", filterObj)}${meterHtml("Kaffeesatz", groundsObj)}</div>` : ""}
+        ${hasBrews  ? `<div class="footer"><span>${escapeHtml(c.title || "Eletta Ultra")}</span><span>Bezüge gesamt: ${escapeHtml(brewsObj.state)}</span></div>` : ""}
       `;
-
-      bodySlot.querySelector("#recipe-select")?.addEventListener("change", (ev) => {
-        const option = ev.target.value;
-        if (option && c.recipe_entity) {
-          this._pendingRecipe = option;
-          this._pendingUntil = Date.now() + 2500;
-          this._skipNextCenter = false;
-          this._lastCenteredRecipe = null;
-          this._callService("select", "select_option", { entity_id: c.recipe_entity, option });
-          this._render();
-        }
-      });
-
-      bodySlot.querySelector("#profile-select")?.addEventListener("change", (ev) => {
-        const option = ev.target.value;
-        if (option && c.profile_entity) {
-          this._callService("select", "select_option", { entity_id: c.profile_entity, option });
-        }
-      });
-
-      bodySlot.querySelector("#brew-btn")?.addEventListener("click", () => {
-        if (c.brew_entity) {
-          this._callService("button", "press", { entity_id: c.brew_entity });
-        }
-      });
-
-      bodySlot.querySelector("#stop-btn")?.addEventListener("click", () => {
-        if (c.stop_entity) {
-          this._callService("button", "press", { entity_id: c.stop_entity });
-        }
-      });
     }
   }
 }
