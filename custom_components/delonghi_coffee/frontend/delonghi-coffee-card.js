@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.7.3";
+const CARD_VERSION = "1.8.0";
 const CARD_TAG = "delonghi-coffee-card";
 
 // ── Alarm entity matching ────────────────────────────────────────────────────
@@ -122,74 +122,183 @@ function classifyDrink(name) {
   return "coffee";
 }
 
+function isMilkCoffeeKind(kind) {
+  return kind === "cappuccino" || kind === "layered_milk" || kind === "cold_milk_coffee";
+}
+
+function getVesselShape(kind) {
+  if (kind === "espresso") {
+    return {
+      cup: "M 16 25 L 40 25 L 37 44 Q 35 49 28 49 Q 21 49 19 44 Z",
+      handle: "M 40 28 C 46 28, 46 39, 38.5 39",
+      ic: "M 18 27 L 38 27 L 35.5 43.5 Q 34 47 28 47 Q 22 47 20.5 43.5 Z",
+      liqTop: 31,
+      liqBot: 47,
+      cx: 28,
+      rx: 9.5,
+      lx: 16,
+      lw: 24,
+    };
+  }
+  if (kind === "cappuccino") {
+    return {
+      cup: "M 10 19 L 44 19 C 43 37, 39 49, 27 49 C 15 49, 11 37, 10 19 Z",
+      handle: "M 43.5 23 C 50.5 23, 50.5 37, 41 37",
+      ic: "M 12.5 21 L 41.5 21 C 40.5 36, 37 47, 27 47 C 17 47, 13.5 36, 12.5 21 Z",
+      liqTop: 22,
+      liqBot: 47,
+      cx: 27,
+      rx: 13.5,
+      lx: 11,
+      lw: 32,
+    };
+  }
+  if (kind === "coffee") {
+    return {
+      cup: "M 13 17 L 41 17 L 38 44 Q 36 50 27 50 Q 18 50 16 44 Z",
+      handle: "M 41 21 C 48 21, 48 36, 39 36",
+      ic: "M 15 19 L 39 19 L 36.5 43.5 Q 35 48 27 48 Q 19 48 17.5 43.5 Z",
+      liqTop: 23,
+      liqBot: 48,
+      cx: 27,
+      rx: 11.5,
+      lx: 14,
+      lw: 26,
+    };
+  }
+  if (["layered_milk", "cold_milk_coffee", "cold_coffee", "cold_milk", "tea"].includes(kind)) {
+    return {
+      cup: "M 17 9 L 43 9 L 39.5 48 Q 38.5 52 30 52 Q 21.5 52 20.5 48 Z",
+      handle: "",
+      ic: "M 19 11 L 41 11 L 38 46.5 Q 37 49.5 30 49.5 Q 23 49.5 22 46.5 Z",
+      liqTop: 13,
+      liqBot: 49.5,
+      cx: 30,
+      rx: 10.5,
+      lx: 17,
+      lw: 26,
+    };
+  }
+  return {
+    cup: "M 15 15 L 45 15 L 41.5 47 Q 40 51 30 51 Q 20 51 18.5 47 Z",
+    handle: "",
+    ic: "M 17 17 L 43 17 L 40 45.5 Q 38.5 48.5 30 48.5 Q 21.5 48.5 20 45.5 Z",
+    liqTop: 21,
+    liqBot: 48.5,
+    cx: 30,
+    rx: 12.5,
+    lx: 16,
+    lw: 28,
+  };
+}
+
 function renderDrinkGlass(name, fillPct = 100, prefix = "g") {
   const kind = classifyDrink(name);
-  const sc = kind === "espresso";
-  const tg = ["layered_milk", "cold_milk_coffee", "cold_coffee", "cold_milk", "tea"].includes(kind);
-
-  const cup = sc
-    ? "M 16 24 L 44 24 L 40 46 Q 39 51 30 51 Q 21 51 20 46 Z"
-    : tg
-    ? "M 15 10 L 45 10 L 41 48 Q 40 53 30 53 Q 20 53 19 48 Z"
-    : "M 14 14 L 46 14 L 42 47 Q 40 52 30 52 Q 20 52 18 47 Z";
-
-  const ic = sc
-    ? "M 18 26 L 42 26 L 38.5 45 Q 37.5 48.5 30 48.5 Q 22.5 48.5 21.5 45 Z"
-    : tg
-    ? "M 17 12 L 43 12 L 39.5 46.5 Q 38.5 50 30 50 Q 21.5 50 20.5 46.5 Z"
-    : "M 16 16 L 44 16 L 40.5 46 Q 38.5 49.5 30 49.5 Q 21.5 49.5 19.5 46 Z";
-
-  const liqTop = sc ? 34 : tg ? 13 : 17;
-  const liqBottom = sc ? 49 : 50;
+  const v = getVesselShape(kind);
   const clamped = Math.max(0, Math.min(100, Number(fillPct) || 0));
-  const fillH = ((liqBottom - liqTop) * clamped) / 100;
-  const fillY = liqBottom - fillH;
+  const fillH = ((v.liqBot - v.liqTop) * clamped) / 100;
+  const fillY = v.liqBot - fillH;
+  const hasCoffeePhase = clamped >= 55;
 
   const layerMap = {
-    espresso:        `<rect x="16" y="34" width="28" height="16" fill="#2e1508"/><ellipse cx="30" cy="34" rx="11" ry="2.6" fill="#c08840"/>`,
-    coffee:          `<rect x="14" y="22" width="32" height="30" fill="#3d1f0a"/><ellipse cx="30" cy="22" rx="13.5" ry="3" fill="#c8903e"/>`,
-    cappuccino:      `<rect x="14" y="36" width="32" height="16" fill="#e2d8cc"/><rect x="14" y="27" width="32" height="9" fill="#623318"/><rect x="14" y="17" width="32" height="10" fill="#f8f4ee"/><ellipse cx="30" cy="17" rx="13.5" ry="3.2" fill="#fff"/>`,
-    layered_milk:    `<rect x="15" y="34" width="30" height="18" fill="#ede0d2"/><rect x="15" y="24" width="30" height="10" fill="#62321a"/><rect x="15" y="13" width="30" height="11" fill="#faf8f4"/><ellipse cx="30" cy="13" rx="12.5" ry="3" fill="#fff"/>`,
-    hot_milk:        `<rect x="14" y="21" width="32" height="31" fill="#ede5d8"/><ellipse cx="30" cy="21" rx="13.5" ry="3" fill="#f9f5ef"/>`,
-    cold_milk:       `<rect x="15" y="19" width="30" height="33" fill="#dbeafe"/><rect x="21" y="22" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.65)" transform="rotate(-12 24 25)"/><rect x="31" y="25" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.55)" transform="rotate(14 34 28)"/>`,
-    cold_milk_coffee:`<rect x="15" y="33" width="30" height="19" fill="#bfdbfe"/><rect x="15" y="23" width="30" height="10" fill="#73401e"/><rect x="15" y="14" width="30" height="9" fill="#eff8ff"/>`,
-    cold_coffee:     `<rect x="15" y="20" width="30" height="32" fill="#3d1a08"/><rect x="20" y="21" width="7" height="7" rx="1.5" fill="rgba(186,230,253,0.55)" transform="rotate(-15 23 24)"/>`,
-    tea:             `<rect x="15" y="20" width="30" height="32" fill="#b45309" fill-opacity="0.75"/><ellipse cx="30" cy="20" rx="12.5" ry="2.5" fill="#f59e0b" fill-opacity="0.6"/>`,
-    water:           `<rect x="14" y="22" width="32" height="30" fill="#bae6fd" fill-opacity="0.38"/><ellipse cx="30" cy="22" rx="13" ry="2.5" fill="#e0f2fe" fill-opacity="0.6"/>`,
+    espresso: `<rect x="${v.lx}" y="31" width="${v.lw}" height="18" fill="#2e1508"/><ellipse cx="${v.cx}" cy="31" rx="${v.rx}" ry="2.4" fill="#c08840"/>`,
+    coffee:   `<rect x="${v.lx}" y="23" width="${v.lw}" height="27" fill="#3d1f0a"/><ellipse cx="${v.cx}" cy="23" rx="${v.rx}" ry="2.8" fill="#c8903e"/>`,
+    cappuccino: hasCoffeePhase
+      ? `<rect x="${v.lx}" y="34" width="${v.lw}" height="15" fill="#e2d8cc"/><rect x="${v.lx}" y="27" width="${v.lw}" height="7" fill="#623318"/><rect x="${v.lx}" y="21" width="${v.lw}" height="7" fill="#f8f4ee"/><ellipse cx="${v.cx}" cy="21" rx="${v.rx}" ry="2.8" fill="#fff"/>`
+      : `<rect x="${v.lx}" y="27" width="${v.lw}" height="22" fill="#efe7dc"/><rect x="${v.lx}" y="21" width="${v.lw}" height="7" fill="#faf7f2"/><ellipse cx="${v.cx}" cy="21" rx="${v.rx}" ry="2.8" fill="#fff"/>`,
+    layered_milk: hasCoffeePhase
+      ? `<rect x="${v.lx}" y="34" width="${v.lw}" height="17" fill="#ede0d2"/><rect x="${v.lx}" y="24" width="${v.lw}" height="10" fill="#62321a"/><rect x="${v.lx}" y="13" width="${v.lw}" height="11" fill="#faf8f4"/><ellipse cx="${v.cx}" cy="13" rx="${v.rx}" ry="2.6" fill="#fff"/>`
+      : `<rect x="${v.lx}" y="22" width="${v.lw}" height="29" fill="#efe4d6"/><rect x="${v.lx}" y="13" width="${v.lw}" height="10" fill="#faf8f4"/><ellipse cx="${v.cx}" cy="13" rx="${v.rx}" ry="2.6" fill="#fff"/>`,
+    hot_milk:  `<rect x="${v.lx}" y="21" width="${v.lw}" height="30" fill="#ede5d8"/><ellipse cx="${v.cx}" cy="21" rx="${v.rx}" ry="2.8" fill="#f9f5ef"/>`,
+    cold_milk: `<rect x="${v.lx}" y="18" width="${v.lw}" height="33" fill="#dbeafe"/><rect x="23" y="22" width="6.5" height="6.5" rx="1.4" fill="rgba(255,255,255,0.65)" transform="rotate(-12 26 25)"/><rect x="31" y="25" width="6.5" height="6.5" rx="1.4" fill="rgba(255,255,255,0.55)" transform="rotate(14 34 28)"/>`,
+    cold_milk_coffee: hasCoffeePhase
+      ? `<rect x="${v.lx}" y="33" width="${v.lw}" height="18" fill="#bfdbfe"/><rect x="${v.lx}" y="23" width="${v.lw}" height="10" fill="#73401e"/><rect x="${v.lx}" y="13" width="${v.lw}" height="10" fill="#eff8ff"/>`
+      : `<rect x="${v.lx}" y="22" width="${v.lw}" height="29" fill="#dbeafe"/><rect x="${v.lx}" y="13" width="${v.lw}" height="9" fill="#eff8ff"/>`,
+    cold_coffee: `<rect x="${v.lx}" y="18" width="${v.lw}" height="33" fill="#3d1a08"/><rect x="22" y="21" width="6.5" height="6.5" rx="1.4" fill="rgba(186,230,253,0.55)" transform="rotate(-15 25 24)"/>`,
+    tea:       `<rect x="${v.lx}" y="18" width="${v.lw}" height="33" fill="#b45309" fill-opacity="0.75"/><ellipse cx="${v.cx}" cy="18" rx="${v.rx}" ry="2.4" fill="#f59e0b" fill-opacity="0.6"/>`,
+    water:     `<rect x="${v.lx}" y="21" width="${v.lw}" height="30" fill="#bae6fd" fill-opacity="0.38"/><ellipse cx="${v.cx}" cy="21" rx="${v.rx}" ry="2.4" fill="#e0f2fe" fill-opacity="0.6"/>`,
   };
   const layers = layerMap[kind] || layerMap.water;
 
-  const cid = `${prefix}-${kind}-${sc ? "s" : tg ? "t" : "m"}`;
+  const cid = `${prefix}-${kind}-${v.handle ? "h" : "g"}`;
   const fid = `${cid}-f`;
-  return `<svg viewBox="11 8 38 47" class="drink-svg" aria-hidden="true">
+  return `<svg viewBox="8 7 44 47" class="drink-svg" aria-hidden="true">
     <defs>
-      <clipPath id="${cid}"><path d="${ic}"/></clipPath>
-      <clipPath id="${fid}"><rect x="10" y="${fillY.toFixed(1)}" width="40" height="${fillH.toFixed(1)}"/></clipPath>
+      <clipPath id="${cid}"><path d="${v.ic}"/></clipPath>
+      <clipPath id="${fid}"><rect x="8" y="${fillY.toFixed(1)}" width="44" height="${fillH.toFixed(1)}"/></clipPath>
     </defs>
-    <path d="${cup}" fill="rgba(255,255,255,0.07)" stroke="rgba(226,232,240,0.6)" stroke-width="1.6"/>
+    ${v.handle ? `<path d="${v.handle}" fill="none" stroke="rgba(226,232,240,0.72)" stroke-width="2.4" stroke-linecap="round"/>` : ""}
+    <path d="${v.cup}" fill="rgba(255,255,255,0.07)" stroke="rgba(226,232,240,0.62)" stroke-width="1.6"/>
     <g clip-path="url(#${cid})"><g clip-path="url(#${fid})">${layers}</g></g>
-    <path d="${ic}"  fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="0.9"/>
-    <path d="${cup}" fill="none" stroke="rgba(241,245,249,0.7)"  stroke-width="1.4"/>
+    <path d="${v.ic}"  fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="0.9"/>
+    <path d="${v.cup}" fill="none" stroke="rgba(241,245,249,0.72)" stroke-width="1.4"/>
   </svg>`;
 }
 
 // ── Brew visualisation helpers ───────────────────────────────────────────────
-const BV = { H: 134, G: 84, N: 8, Y0: 8, SCALE: 84 / 47 };
+const BV = { H: 134, G: 84, N: 8, Y0: 7, SCALE: 84 / 47 };
 
 function surfaceY(name, pct) {
-  const k = classifyDrink(name);
-  const sc = k === "espresso";
-  const tg = ["layered_milk", "cold_milk_coffee", "cold_coffee", "cold_milk", "tea"].includes(k);
-  const top = sc ? 34 : tg ? 13 : 17;
-  const bot = sc ? 49 : 50;
-  return bot - (bot - top) * Math.max(0, Math.min(100, pct)) / 100;
+  const v = getVesselShape(classifyDrink(name));
+  return v.liqBot - (v.liqBot - v.liqTop) * Math.max(0, Math.min(100, pct)) / 100;
 }
 
-function streamColors(name) {
+function streamColors(name, isMilkPhase = false) {
   const k = classifyDrink(name);
-  if (k === "hot_milk" || k === "cold_milk") return ["#f6f1e8", "#d8d0c2", "rgba(246,241,232,0.45)"];
-  if (k === "water" || k === "tea")          return ["#bae6fd", "#7dd3fc", "rgba(125,211,252,0.5)"];
+  if (isMilkPhase || k === "hot_milk" || k === "cold_milk") return ["#f6f1e8", "#d8d0c2", "rgba(246,241,232,0.5)"];
+  if (k === "water" || k === "tea")                         return ["#bae6fd", "#7dd3fc", "rgba(125,211,252,0.5)"];
   return ["#e0a04a", "#8a5226", "rgba(217,146,58,0.45)"];
+}
+
+// ── Alarm display classifier ──────────────────────────────────────────────────
+function describeAlarm(eid, friendlyName, isDe = true) {
+  const tr = (de, en) => (isDe ? de : en);
+  if (WATER_ALARM_RE.test(eid)) {
+    return {
+      severity: "crit",
+      title: tr("Wassertank leer", "Water tank empty"),
+      hint: tr("Tank auffüllen", "Refill water tank"),
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5C9 7 6.5 10.2 6.5 14a5.5 5.5 0 0 0 11 0c0-3.8-2.5-7-5.5-11.5z"/><path d="M5 19L19 5"/></svg>`,
+    };
+  }
+  if (WASTE_ALARM_RE.test(eid)) {
+    return {
+      severity: "crit",
+      title: tr("Kaffeesatz voll", "Grounds full"),
+      hint: tr("Behälter leeren", "Empty grounds tray"),
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l-1.5 12h-11z"/><path d="M3 7h18"/><path d="M9 11v4M15 11v4"/></svg>`,
+    };
+  }
+  if (/kaffeebohnen_leer|no_coffee/i.test(eid)) {
+    return {
+      severity: "crit",
+      title: tr("Bohnen leer", "Beans empty"),
+      hint: tr("Bohnen nachfüllen", "Refill coffee beans"),
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="12" rx="6" ry="9" transform="rotate(30 12 12)"/><path d="M8.5 16.5C11 13.5 13 10.5 15.5 7.5"/></svg>`,
+    };
+  }
+  if (/entkalkung_notig|descale/i.test(eid)) {
+    return {
+      severity: "warn",
+      title: tr("Entkalkung nötig", "Descale needed"),
+      hint: tr("Programm starten", "Run descale cycle"),
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M18.5 15.5v4M16.5 17.5h4"/></svg>`,
+    };
+  }
+  if (/bruhgruppe_reinigen|reinigung_erforderlich|clean/i.test(eid)) {
+    return {
+      severity: "warn",
+      title: tr("Reinigung nötig", "Clean needed"),
+      hint: tr("Brühgruppe prüfen", "Check brew unit"),
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M9 12l2 2 4-4"/></svg>`,
+    };
+  }
+  return {
+    severity: "crit",
+    title: friendlyName || tr("Warnung", "Warning"),
+    hint: tr("Maschine prüfen", "Check machine"),
+    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L2.5 20h19z"/><path d="M12 9.5v4.5M12 17h.01"/></svg>`,
+  };
 }
 
 // ── Icons ────────────────────────────────────────────────────────────────────
@@ -467,6 +576,37 @@ class DeLonghiCoffeeCard extends HTMLElement {
   .display.busy  { box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(245,158,11,0.35), inset 0 0 18px rgba(245,158,11,0.12); }
   .display.heat  { box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(251,146,60,0.4),  inset 0 0 18px rgba(251,146,60,0.14); }
   .display.rinse { box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(56,189,248,0.35),  inset 0 0 18px rgba(56,189,248,0.12); }
+  .display.alarm      { animation: alarmPulse 1.6s ease-in-out infinite; }
+  .display.alarm-warn { animation: alarmWarnPulse 2s ease-in-out infinite; }
+  @keyframes alarmPulse {
+    0%, 100% { box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(239,68,68,0.45), inset 0 0 18px rgba(239,68,68,0.16); }
+    50%      { box-shadow: 0 0 0 3px #040506, 0 0 0 5px rgba(239,68,68,0.95), inset 0 0 24px rgba(239,68,68,0.32); }
+  }
+  @keyframes alarmWarnPulse {
+    0%, 100% { box-shadow: 0 0 0 3px #040506, 0 0 0 4px rgba(245,158,11,0.45), inset 0 0 18px rgba(245,158,11,0.14); }
+    50%      { box-shadow: 0 0 0 3px #040506, 0 0 0 5px rgba(245,158,11,0.9),  inset 0 0 24px rgba(245,158,11,0.28); }
+  }
+
+  /* ── Alarm-Ansicht im Display ── */
+  .stage-alarm {
+    flex: 1; min-height: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px; padding: 6px 16px 12px;
+    text-align: center; animation: fadeIn 0.3s ease-out;
+  }
+  .alarm-icon {
+    width: 44px; height: 44px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(239,68,68,0.16); color: #fca5a5;
+    border: 1px solid rgba(239,68,68,0.45);
+    box-shadow: 0 0 16px rgba(239,68,68,0.25);
+  }
+  .stage-alarm.warn .alarm-icon {
+    background: rgba(245,158,11,0.16); color: #fcd34d;
+    border-color: rgba(245,158,11,0.45); box-shadow: 0 0 16px rgba(245,158,11,0.22);
+  }
+  .alarm-icon svg { width: 22px; height: 22px; }
+  .alarm-title { font-size: 15px; font-weight: 700; color: #f8fafc; line-height: 1.15; }
+  .alarm-hint  { font-size: 11px; color: #cbd5e1; }
 
   /* ── Topbar ── */
   .topbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; padding: 7px 9px 0; height: 26px; flex: none; }
@@ -655,6 +795,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
         </div>
         <div class="stage-carousel" id="stage-carousel"><div class="drink-carousel" id="drink-carousel"></div></div>
         <div class="stage-brew" id="stage-brew"></div>
+        <div class="stage-alarm" id="stage-alarm"></div>
       </div>
     </div>
     <div class="touch-zone">
@@ -720,10 +861,16 @@ class DeLonghiCoffeeCard extends HTMLElement {
   }
 
   // ── Brew stage renderer (key-diffed to preserve animations) ─────────────────
-  _renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayName, fillLevel, isDe) {
+  _renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayName, fillLevel, stepText, isDe) {
     const sb = this.shadowRoot.getElementById("stage-brew");
     if (!sb) return;
     const tr = (de, en) => (isDe ? de : en);
+    const kind = classifyDrink(brewGlassRecipe);
+    const hasMilkPhases = isBrewing && isMilkCoffeeKind(kind);
+    const isColdDrink = /iced|cold|over ice/i.test(brewGlassRecipe);
+    const milkByStep = /milk|milch|foam|schaum/i.test(stepText);
+    const coffeeByStep = /coffee|kaffee|espresso/i.test(stepText);
+    const isMilkPhase = hasMilkPhases && (milkByStep ? true : coffeeByStep ? false : fillLevel < 55);
 
     const mode = isHeating ? `heating:${isDe}` : (isBrewing ? `brew:${brewGlassRecipe}:${brewDisplayName}:${isDe}` : `${isRinsingOff ? "rinsing_off" : "warming"}:${isDe}`);
     if (sb.dataset.key !== mode) {
@@ -760,9 +907,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
             <div class="bv-bar ind"><i></i></div>
           </div>`;
       } else {
-        const [c1, c2, cg] = streamColors(brewGlassRecipe);
+        const [c1, c2, cg] = streamColors(brewGlassRecipe, isMilkPhase);
         sb.innerHTML = `
-          <div class="bv-left" style="--s1:${c1};--s2:${c2};--sg:${cg}">
+          <div class="bv-left" id="bv-left" style="--s1:${c1};--s2:${c2};--sg:${cg}">
             <div class="bv-glass">
               <div class="steam-wrap"><div class="steam"></div><div class="steam"></div></div>
               <span id="bv-glass-svg"></span>
@@ -782,6 +929,13 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
     if (isBrewing) {
       const p = Math.round(fillLevel);
+      const [c1, c2, cg] = streamColors(brewGlassRecipe, isMilkPhase);
+      const bvLeft = sb.querySelector("#bv-left");
+      if (bvLeft) {
+        bvLeft.style.setProperty("--s1", c1);
+        bvLeft.style.setProperty("--s2", c2);
+        bvLeft.style.setProperty("--sg", cg);
+      }
       const pctEl = sb.querySelector("#bv-pct");
       const barEl = sb.querySelector("#bv-bar");
       const subEl = sb.querySelector("#bv-sub");
@@ -790,7 +944,17 @@ class DeLonghiCoffeeCard extends HTMLElement {
       const splashEl  = sb.querySelector("#bv-splash");
       if (pctEl) pctEl.textContent = p;
       if (barEl) barEl.style.width = p + "%";
-      if (subEl) subEl.textContent = p >= 100 ? tr("Fertig", "Done") : tr("Zubereitung", "Brewing");
+      if (subEl) {
+        if (p >= 100) {
+          subEl.textContent = tr("Fertig", "Done");
+        } else if (hasMilkPhases) {
+          subEl.textContent = isMilkPhase
+            ? (isColdDrink ? tr("Phase 1/2 · Kalte Milch", "Phase 1/2 · Cold milk") : tr("Phase 1/2 · Milchschaum", "Phase 1/2 · Milk foam"))
+            : tr("Phase 2/2 · Espresso", "Phase 2/2 · Espresso");
+        } else {
+          subEl.textContent = tr("Zubereitung", "Brewing");
+        }
+      }
       sb.classList.toggle("done", p >= 100);
       if (glEl)  glEl.innerHTML = renderDrinkGlass(brewGlassRecipe, p, "stage");
       const len = Math.max(8, (BV.H - BV.G) + (surfaceY(brewGlassRecipe, p) - BV.Y0) * BV.SCALE - BV.N);
@@ -884,6 +1048,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
       (st.attributes?.friendly_name || "Alarm").replace(/^De'Longhi Coffee Lounge\s*/i, "")
     );
     const hasAlarm = activeAlarms.length > 0;
+    const primaryAlarm = hasAlarm
+      ? describeAlarm(activeAlarmEntries[0][0], activeAlarms[0], isDe)
+      : null;
 
     // ── Status label + color ──────────────────────────
     const statusColor =
@@ -972,12 +1139,15 @@ class DeLonghiCoffeeCard extends HTMLElement {
     if (slEl) slEl.textContent = statusLabel;
 
     // Display classes
+    const showAlarmInDisplay = hasAlarm && !isActive && !isOff;
     const display = this.shadowRoot.getElementById("display");
     if (display) {
-      display.classList.toggle("off",   isOff);
-      display.classList.toggle("busy",  isBrewing);
-      display.classList.toggle("rinse", isPowerCycle && !isHeating);
-      display.classList.toggle("heat",  isHeating);
+      display.classList.toggle("off",        isOff);
+      display.classList.toggle("busy",       isBrewing);
+      display.classList.toggle("rinse",      isPowerCycle && !isHeating);
+      display.classList.toggle("heat",       isHeating);
+      display.classList.toggle("alarm",      showAlarmInDisplay && primaryAlarm?.severity !== "warn");
+      display.classList.toggle("alarm-warn", showAlarmInDisplay && primaryAlarm?.severity === "warn");
     }
 
     // Avatar (profile cycling)
@@ -998,19 +1168,34 @@ class DeLonghiCoffeeCard extends HTMLElement {
       maintDot.className = "maint-dot" + (worstMaint >= 95 ? " crit" : worstMaint >= 75 ? " warn" : "");
     }
 
-    // ── Stage: Brew/Rinse/Heat vs. Carousel ──────────
+    // ── Stage: Brew/Rinse/Heat vs. Alarm vs. Carousel ──
     const stageBrew     = this.shadowRoot.getElementById("stage-brew");
     const stageCarousel = this.shadowRoot.getElementById("stage-carousel");
+    const stageAlarm    = this.shadowRoot.getElementById("stage-alarm");
     const carousel      = this.shadowRoot.getElementById("drink-carousel");
 
     if (isActive) {
       if (stageCarousel) stageCarousel.style.display = "none";
+      if (stageAlarm)    stageAlarm.style.display = "none";
       if (stageBrew) {
         stageBrew.style.display = "flex";
-        this._renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayLabel, fillLevel, isDe);
+        this._renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayLabel, fillLevel, stepText, isDe);
+      }
+    } else if (showAlarmInDisplay && primaryAlarm) {
+      if (stageBrew)     { stageBrew.style.display = "none"; stageBrew.dataset.key = ""; stageBrew.innerHTML = ""; }
+      if (stageCarousel) stageCarousel.style.display = "none";
+      if (stageAlarm) {
+        stageAlarm.style.display = "flex";
+        stageAlarm.className = `stage-alarm${primaryAlarm.severity === "warn" ? " warn" : ""}`;
+        stageAlarm.innerHTML = `
+          <div class="alarm-icon">${primaryAlarm.icon}</div>
+          <div class="alarm-title">${escapeHtml(primaryAlarm.title)}</div>
+          <div class="alarm-hint">${escapeHtml(primaryAlarm.hint)}</div>
+        `;
       }
     } else {
-      if (stageBrew) { stageBrew.style.display = "none"; stageBrew.dataset.key = ""; stageBrew.innerHTML = ""; }
+      if (stageAlarm)    stageAlarm.style.display = "none";
+      if (stageBrew)     { stageBrew.style.display = "none"; stageBrew.dataset.key = ""; stageBrew.innerHTML = ""; }
       if (stageCarousel) {
         stageCarousel.style.display = "flex";
         stageCarousel.classList.toggle("locked", !isIdle);
@@ -1080,7 +1265,6 @@ class DeLonghiCoffeeCard extends HTMLElement {
       const hasAlarms  = activeAlarms.length > 0;
 
       bodySlot.innerHTML = `
-        ${hasAlarms ? `<div class="alarms">${activeAlarms.map((a) => `<span class="alarm-chip">⚠ ${escapeHtml(a)}</span>`).join("")}</div>` : ""}
         ${hasMeters ? `<div class="meters">${meterHtml(tr("Entkalkung", "Descaling"), descaleObj)}${meterHtml("Filter", filterObj)}${meterHtml(tr("Kaffeesatz", "Grounds"), groundsObj)}</div>` : ""}
         ${hasBrews  ? `<div class="footer"><span>${escapeHtml(c.title || "Eletta Ultra")}</span><span>${tr("Bezüge gesamt", "Total brews")}: ${escapeHtml(brewsObj.state)}</span></div>` : ""}
       `;
