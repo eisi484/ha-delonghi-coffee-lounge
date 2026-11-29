@@ -145,3 +145,13 @@ class TestStatistics(unittest.TestCase):
             {**idle_status, "accessories": {"Water": True}},
             spec=hot_water_spec,
         )
+
+    def test_get_selectable_recipe_names_filters_by_visibility(self) -> None:
+        all_names = stats_mod.get_selectable_recipe_names("ECAM47080")
+        self.assertEqual(len(all_names), 64)
+        self.assertEqual(all_names[0], "Espresso")
+
+        vis = stats_mod.DrinkVisibility(flags={1: True, 7: True, 8: False, 230: True})
+        filtered = stats_mod.get_selectable_recipe_names("ECAM47080", vis)
+        self.assertEqual(filtered, ["Espresso", "Cappuccino"])
+        self.assertEqual(stats_mod.get_selectable_recipe_names("ECAM63070"), [])

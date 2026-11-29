@@ -470,6 +470,28 @@ def get_recipe_spec(model: object, recipe_id: int) -> RecipeSpec | None:
     return None
 
 
+def get_selectable_recipe_names(
+    model: object,
+    drink_visibility: DrinkVisibility | None = None,
+) -> list[str]:
+    """Return ordered brewable recipe display names, filtered by DrinkVisibility if available."""
+    if normalize_model_code(model) not in ELETTA_ULTRA_MODELS:
+        return []
+    if drink_visibility is not None and drink_visibility.visible_ids:
+        filtered = [
+            ELETTA_ULTRA_DRINK_NAMES[rid]
+            for rid in drink_visibility.visible_ids
+            if rid in ELETTA_ULTRA_RECIPE_SPECS and rid in ELETTA_ULTRA_DRINK_NAMES
+        ]
+        if filtered:
+            return filtered
+    return [
+        ELETTA_ULTRA_DRINK_NAMES[rid]
+        for rid in sorted(ELETTA_ULTRA_RECIPE_SPECS)
+        if rid in ELETTA_ULTRA_DRINK_NAMES
+    ]
+
+
 def build_beverage_parameters(
     spec: RecipeSpec | None,
     *,

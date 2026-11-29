@@ -60,10 +60,14 @@ Custom integration for Home Assistant providing real-time AWS IoT Core shadow te
 
 ## 📖 Entity Reference
 
-### 🔌 Switch Entity (1 Entity)
+### 🔌 Switch, Select & Button Entities (5 Control Entities)
 | Entity (`translation_key`) | Description |
 |---|---|
-| `power` (*Power* / *Ein / Aus*) | Explicit Power ON (`TurnOnOff=2`) and Standby (`TurnOnOff=1`). Prefers local `/ws/lan2lan`, falls back to AWS IoT `commands/request` if LAN is unreachable. Guards against switching during active `Busy`/`Initialization` states or when `DisableTurnON` is enabled. |
+| `switch.power` (*Power* / *Ein / Aus*) | Explicit Power ON (`TurnOnOff=2`) and Standby (`TurnOnOff=1`). Prefers local `/ws/lan2lan`, falls back to AWS IoT `commands/request` if LAN is unreachable. Guards against switching during active `Busy`/`Initialization` states or when `DisableTurnON` is enabled. |
+| `select.recipe` (*Recipe* / *Getränk*) | Single dropdown listing the active beverages from `DrinkVisibility` (falling back to all 64 built-in Eletta Ultra recipes). Restores your last selection across restarts. |
+| `select.profile` (*Profile* / *Profil*) | User profile selector (`1`–`6`, capped by `MachineCapabilities.UserProfiles`). |
+| `button.brew` (*Brew* / *Zubereiten*) | Starts brewing the selected `select.recipe` for `select.profile` after running all `Idle`, alarm, and milk/water accessory checks. |
+| `button.stop_brew` (*Stop brew* / *Zubereitung stoppen*) | Aborts an active dispensing cycle (`StopBrew=true`). |
 
 ---
 

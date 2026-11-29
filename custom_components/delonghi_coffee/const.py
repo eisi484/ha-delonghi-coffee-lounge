@@ -6,7 +6,7 @@ from typing import Final
 
 DOMAIN: Final = "delonghi_coffee"
 MANUFACTURER: Final = "De'Longhi"
-PLATFORMS: Final[list[str]] = ["sensor", "binary_sensor", "switch"]
+PLATFORMS: Final[list[str]] = ["sensor", "binary_sensor", "switch", "select", "button"]
 
 # ---------------------------------------------------------------------------
 # Gigya (SAP CDC) identity provider. Public app-wide API keys extracted from

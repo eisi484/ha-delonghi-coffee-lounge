@@ -133,6 +133,8 @@ class DeLonghiMqttClient:
         self.connected = False
         self.statistics_supported: bool | None = None
         self.drink_visibility_supported: bool | None = None
+        self.selected_recipe: str = "Espresso"
+        self.selected_profile_id: int = DEFAULT_BREW_PROFILE_ID
 
         self._client: Any = None
         self._crt_resources: tuple[Any, Any, Any, Any] | None = None

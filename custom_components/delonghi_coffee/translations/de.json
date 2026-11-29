@@ -452,6 +452,22 @@
       "power": {
         "name": "Ein / Aus"
       }
+    },
+    "select": {
+      "recipe": {
+        "name": "Getränk"
+      },
+      "profile": {
+        "name": "Profil"
+      }
+    },
+    "button": {
+      "brew": {
+        "name": "Zubereiten"
+      },
+      "stop_brew": {
+        "name": "Zubereitung stoppen"
+      }
     }
   },
   "services": {

@@ -452,6 +452,22 @@
       "power": {
         "name": "Power"
       }
+    },
+    "select": {
+      "recipe": {
+        "name": "Recipe"
+      },
+      "profile": {
+        "name": "Profile"
+      }
+    },
+    "button": {
+      "brew": {
+        "name": "Brew"
+      },
+      "stop_brew": {
+        "name": "Stop brew"
+      }
     }
   },
   "services": {
