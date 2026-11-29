@@ -9,5 +9,5 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/eisi484/ha-delonghi-coffee-lounge/issues",
   "requirements": ["awscrt", "bleak", "bleak-retry-connector"],
-  "version": "1.7.0"
+  "version": "1.7.1"
 }

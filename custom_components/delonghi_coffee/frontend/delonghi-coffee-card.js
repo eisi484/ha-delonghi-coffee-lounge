@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.7.0";
+const CARD_VERSION = "1.7.1";
 const CARD_TAG = "delonghi-coffee-card";
 
 // ── Alarm entity matching ────────────────────────────────────────────────────
@@ -37,7 +37,27 @@ function escapeHtml(val) {
     .replaceAll('"', "&quot;");
 }
 
-// ── Drink classification + glass SVG ────────────────────────────────────────
+// ── Drink classification + German display labels + glass SVG ─────────────────
+const DRINK_LABELS_DE = {
+  "Long": "Filterkaffee",
+  "Hot Milk": "Heiße Milch",
+  "Hot Water": "Heißwasser",
+  "Tea": "Tee",
+  "Coffee Pot": "Kaffeekanne",
+  "Iced Cold Milk": "Kalte Milch",
+  "Over Ice Espresso": "Espresso auf Eis",
+  "Mug Hot Milk": "Mug Heiße Milch",
+  "Mug Coffee": "Mug Kaffee",
+  "Mug Iced Cold Milk": "Mug Kalte Milch",
+  "Cold Brew Coffee": "Cold Brew Kaffee",
+  "Cold Brew Coffee Essence": "Cold Brew Essenz",
+  "Cold Brew Coffee Pot": "Cold Brew Kanne",
+};
+
+function displayDrinkName(name) {
+  return DRINK_LABELS_DE[name] || name;
+}
+
 function classifyDrink(name) {
   const n = String(name || "").toLowerCase();
   if (/hot water|tea/.test(n)) return /tea/.test(n) ? "tea" : "water";
@@ -202,6 +222,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
     this._isIdleRef = false;
     this._lastCenteredRecipe = "";
     this._brewKey = "";
+    this._haBrewStartedAt = 0;
+    this._wasBrewing = false;
+    this._brewInitiatedByHa = false;
   }
 
   setConfig(config) {
@@ -578,6 +601,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
       if (this._hass?.states[c.status_entity]?.state?.toLowerCase() === "brewing" && c.stop_entity) {
         this._callService("button", "press", { entity_id: c.stop_entity });
       } else if (c.brew_entity) {
+        this._haBrewStartedAt = Date.now();
         this._callService("button", "press", { entity_id: c.brew_entity });
       }
     });
@@ -594,11 +618,11 @@ class DeLonghiCoffeeCard extends HTMLElement {
   }
 
   // ── Brew stage renderer (key-diffed to preserve animations) ─────────────────
-  _renderBrewStage(isBrewing, isHeating, isRinsingOff, currentRecipe, fillLevel, statusLabel) {
+  _renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayName, fillLevel) {
     const sb = this.shadowRoot.getElementById("stage-brew");
     if (!sb) return;
 
-    const mode = isHeating ? "heating" : (isBrewing ? `brew:${currentRecipe}` : (isRinsingOff ? "rinsing_off" : "warming"));
+    const mode = isHeating ? "heating" : (isBrewing ? `brew:${brewGlassRecipe}:${brewDisplayName}` : (isRinsingOff ? "rinsing_off" : "warming"));
     if (sb.dataset.key !== mode) {
       sb.dataset.key = mode;
       if (isHeating) {
@@ -633,7 +657,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
             <div class="bv-bar ind"><i></i></div>
           </div>`;
       } else {
-        const [c1, c2, cg] = streamColors(currentRecipe);
+        const [c1, c2, cg] = streamColors(brewGlassRecipe);
         sb.innerHTML = `
           <div class="bv-left" style="--s1:${c1};--s2:${c2};--sg:${cg}">
             <div class="bv-glass">
@@ -645,7 +669,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
             <div class="splash" id="bv-splash"><i></i><i></i><b style="--dx:-9px"></b><b style="--dx:8px;animation-delay:0.25s"></b><b style="--dx:-4px;animation-delay:0.45s"></b></div>
           </div>
           <div class="bv-right">
-            <div class="bv-name">${escapeHtml(currentRecipe)}</div>
+            <div class="bv-name">${escapeHtml(brewDisplayName)}</div>
             <div class="bv-pct"><span id="bv-pct">0</span><small>%</small></div>
             <div class="bv-sub" id="bv-sub">Zubereitung</div>
             <div class="bv-bar"><i id="bv-bar" style="width:0%"></i></div>
@@ -665,8 +689,8 @@ class DeLonghiCoffeeCard extends HTMLElement {
       if (barEl) barEl.style.width = p + "%";
       if (subEl) subEl.textContent = p >= 100 ? "Fertig" : "Zubereitung";
       sb.classList.toggle("done", p >= 100);
-      if (glEl)  glEl.innerHTML = renderDrinkGlass(currentRecipe, p, "stage");
-      const len = Math.max(8, (BV.H - BV.G) + (surfaceY(currentRecipe, p) - BV.Y0) * BV.SCALE - BV.N);
+      if (glEl)  glEl.innerHTML = renderDrinkGlass(brewGlassRecipe, p, "stage");
+      const len = Math.max(8, (BV.H - BV.G) + (surfaceY(brewGlassRecipe, p) - BV.Y0) * BV.SCALE - BV.N);
       if (streamsEl) streamsEl.style.height = len + "px";
       if (splashEl)  splashEl.style.top = (BV.N + len) + "px";
     } else {
@@ -684,6 +708,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const powerObj   = this._stateObj(c.power_entity);
     const recipeObj  = this._stateObj(c.recipe_entity);
     const profileObj = this._stateObj(c.profile_entity);
+    const brewObj    = this._stateObj(c.brew_entity);
     const descaleObj = this._stateObj(c.descale_entity);
     const filterObj  = this._stateObj(c.filter_entity);
     const groundsObj = this._stateObj(c.grounds_entity);
@@ -723,6 +748,23 @@ class DeLonghiCoffeeCard extends HTMLElement {
     }
     const currentRecipe = this._pendingRecipe || entityRecipe;
     this._currentRecipeRef = currentRecipe;
+    const currentRecipeLabel = displayDrinkName(currentRecipe);
+
+    if (isBrewing && !this._wasBrewing) {
+      const recentClick = this._haBrewStartedAt > 0 && (Date.now() - this._haBrewStartedAt) < 45000;
+      const brewTs = brewObj?.state && brewObj.state !== "unknown" && brewObj.state !== "unavailable"
+        ? Date.parse(brewObj.state)
+        : NaN;
+      const recentEntityPress = Number.isFinite(brewTs) && (Date.now() - brewTs) < 45000;
+      this._brewInitiatedByHa = recentClick || recentEntityPress;
+      this._haBrewStartedAt = 0;
+    } else if (!isBrewing) {
+      this._brewInitiatedByHa = false;
+    }
+    this._wasBrewing = isBrewing;
+
+    const brewDisplayLabel = this._brewInitiatedByHa ? currentRecipeLabel : "Zubereitung";
+    const brewGlassRecipe  = this._brewInitiatedByHa ? currentRecipe : "Kaffee";
 
     const profiles       = profileObj?.attributes?.options || [];
     const currentProfile = profileObj?.state || (profiles[0] || "");
@@ -747,8 +789,8 @@ class DeLonghiCoffeeCard extends HTMLElement {
       hasAlarm       ? activeAlarms[0] :
       isHeating      ? "Initialisierung · Aufheizen…" :
       isPowerCycle   ? (isRinsingOff ? "Ausschalten · Spülen…" : "Initialisierung · Spülen…") :
-      isBrewing      ? `${currentRecipe}${progress > 0 ? ` · ${Math.round(progress)}%` : ""}` :
-      isIdle         ? `Bereit · ${currentRecipe}` :
+      isBrewing      ? `${brewDisplayLabel}${progress > 0 ? ` · ${Math.round(progress)}%` : ""}` :
+      isIdle         ? `Bereit · ${currentRecipeLabel}` :
       isOff          ? "Standby" : status;
 
     // ── CSS custom properties ─────────────────────────
@@ -857,7 +899,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
       if (stageCarousel) stageCarousel.style.display = "none";
       if (stageBrew) {
         stageBrew.style.display = "flex";
-        this._renderBrewStage(isBrewing, isHeating, isRinsingOff, currentRecipe, fillLevel, statusLabel);
+        this._renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayLabel, fillLevel);
       }
     } else {
       if (stageBrew) { stageBrew.style.display = "none"; stageBrew.dataset.key = ""; stageBrew.innerHTML = ""; }
@@ -870,13 +912,14 @@ class DeLonghiCoffeeCard extends HTMLElement {
         const rSig = recipes.join("|");
         if (rSig !== this._recipesSig) {
           this._recipesSig = rSig;
-          carousel.innerHTML = recipes.map((d) =>
-            `<button class="drink-tile ${d === currentRecipe ? "active" : ""}" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
+          carousel.innerHTML = recipes.map((d) => {
+            const label = displayDrinkName(d);
+            return `<button class="drink-tile ${d === currentRecipe ? "active" : ""}" data-quick="${escapeHtml(d)}" title="${escapeHtml(label)}">
                ${renderDrinkGlass(d, 100, "car")}
-               <span class="drink-name">${escapeHtml(d)}</span>
+               <span class="drink-name">${escapeHtml(label)}</span>
                <span class="tile-meta">${tileMeta(d)}</span>
-             </button>`
-          ).join("");
+             </button>`;
+          }).join("");
           carousel.querySelectorAll("[data-quick]").forEach((tile) => {
             tile.addEventListener("click", () => {
               if (!this._isIdleRef) return;
