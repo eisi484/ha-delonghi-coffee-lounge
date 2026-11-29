@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.7.1";
+const CARD_VERSION = "1.7.2";
 const CARD_TAG = "delonghi-coffee-card";
 
 // ── Alarm entity matching ────────────────────────────────────────────────────
@@ -44,18 +44,63 @@ const DRINK_LABELS_DE = {
   "Hot Water": "Heißwasser",
   "Tea": "Tee",
   "Coffee Pot": "Kaffeekanne",
+  "Brew Over Ice": "Over Ice",
+  "Drip Style": "Filterkaffee (Drip)",
   "Iced Cold Milk": "Kalte Milch",
   "Over Ice Espresso": "Espresso auf Eis",
-  "Mug Hot Milk": "Mug Heiße Milch",
-  "Mug Coffee": "Mug Kaffee",
-  "Mug Iced Cold Milk": "Mug Kalte Milch",
+  "Mug Americano": "Americano To Go",
+  "Mug Cappuccino": "Cappuccino To Go",
+  "Mug Latte Macchiato": "Latte Macchiato To Go",
+  "Mug Caffè Latte": "Caffè Latte To Go",
+  "Mug Cappuccino Mix": "Cappuccino Mix To Go",
+  "Mug Flat White": "Flat White To Go",
+  "Mug Hot Milk": "Heiße Milch To Go",
+  "Mug Coffee": "Kaffee To Go",
+  "Mug Iced Brew Over Ice": "Over Ice To Go",
+  "Mug Iced Americano": "Iced Americano To Go",
+  "Mug Iced Cappuccino": "Iced Cappuccino To Go",
+  "Mug Iced Latte Macchiato": "Iced Latte Macchiato To Go",
+  "Mug Iced Caffè Latte": "Iced Caffè Latte To Go",
+  "Mug Iced Cappuccino Mix": "Iced Cappuccino Mix To Go",
+  "Mug Iced Flat White": "Iced Flat White To Go",
+  "Mug Iced Cold Milk": "Kalte Milch To Go",
   "Cold Brew Coffee": "Cold Brew Kaffee",
   "Cold Brew Coffee Essence": "Cold Brew Essenz",
   "Cold Brew Coffee Pot": "Cold Brew Kanne",
+  "Cold Brew Mug": "Cold Brew To Go",
+  "Cold Brew Latte Mug": "Cold Brew Latte To Go",
+  "Cold Brew Cappuccino Mug": "Cold Brew Cappuccino To Go",
 };
 
-function displayDrinkName(name) {
-  return DRINK_LABELS_DE[name] || name;
+const STATUS_LABELS_DE = {
+  idle: "Bereit",
+  standby: "Standby",
+  off: "Aus",
+  initialization: "Initialisierung",
+  rinsing: "Spülen",
+  descaling: "Entkalkung",
+  cleaning: "Reinigung",
+  brewing: "Zubereitung",
+  busy: "Beschäftigt",
+  turning_off: "Ausschalten",
+  "turning off": "Ausschalten",
+  unknown: "Unbekannt",
+  unavailable: "Nicht verfügbar",
+};
+
+function isGermanLang(hass) {
+  const lang = hass?.language;
+  return !lang || String(lang).toLowerCase().startsWith("de");
+}
+
+function displayDrinkName(name, isDe = true) {
+  return isDe ? (DRINK_LABELS_DE[name] || name) : name;
+}
+
+function translateStatus(status, isDe = true) {
+  if (!isDe) return status;
+  const key = String(status || "").toLowerCase();
+  return STATUS_LABELS_DE[key] || status;
 }
 
 function classifyDrink(name) {
@@ -618,11 +663,12 @@ class DeLonghiCoffeeCard extends HTMLElement {
   }
 
   // ── Brew stage renderer (key-diffed to preserve animations) ─────────────────
-  _renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayName, fillLevel) {
+  _renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayName, fillLevel, isDe) {
     const sb = this.shadowRoot.getElementById("stage-brew");
     if (!sb) return;
+    const tr = (de, en) => (isDe ? de : en);
 
-    const mode = isHeating ? "heating" : (isBrewing ? `brew:${brewGlassRecipe}:${brewDisplayName}` : (isRinsingOff ? "rinsing_off" : "warming"));
+    const mode = isHeating ? `heating:${isDe}` : (isBrewing ? `brew:${brewGlassRecipe}:${brewDisplayName}:${isDe}` : `${isRinsingOff ? "rinsing_off" : "warming"}:${isDe}`);
     if (sb.dataset.key !== mode) {
       sb.dataset.key = mode;
       if (isHeating) {
@@ -639,12 +685,12 @@ class DeLonghiCoffeeCard extends HTMLElement {
             </svg>
           </div>
           <div class="bv-right">
-            <div class="bv-title">Initialisierung</div>
-            <div class="bv-state heat">Aufheizen<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
+            <div class="bv-title">${tr("Initialisierung", "Initializing")}</div>
+            <div class="bv-state heat">${tr("Aufheizen", "Heating")}<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
             <div class="bv-bar ind heat"><i></i></div>
           </div>`;
       } else if (!isBrewing) {
-        const title = isRinsingOff ? "Ausschalten" : "Initialisierung";
+        const title = isRinsingOff ? tr("Ausschalten", "Shutting down") : tr("Initialisierung", "Initializing");
         sb.innerHTML = `
           <div class="bv-left" style="--s1:#e0f2fe;--s2:#7dd3fc;--sg:rgba(125,211,252,0.5)">
             <div class="bv-nozzle"><i></i><i></i></div>
@@ -653,7 +699,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           </div>
           <div class="bv-right">
             <div class="bv-title">${escapeHtml(title)}</div>
-            <div class="bv-state">Spülen<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
+            <div class="bv-state">${tr("Spülen", "Rinsing")}<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
             <div class="bv-bar ind"><i></i></div>
           </div>`;
       } else {
@@ -671,7 +717,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           <div class="bv-right">
             <div class="bv-name">${escapeHtml(brewDisplayName)}</div>
             <div class="bv-pct"><span id="bv-pct">0</span><small>%</small></div>
-            <div class="bv-sub" id="bv-sub">Zubereitung</div>
+            <div class="bv-sub" id="bv-sub">${tr("Zubereitung", "Brewing")}</div>
             <div class="bv-bar"><i id="bv-bar" style="width:0%"></i></div>
           </div>`;
       }
@@ -687,7 +733,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
       const splashEl  = sb.querySelector("#bv-splash");
       if (pctEl) pctEl.textContent = p;
       if (barEl) barEl.style.width = p + "%";
-      if (subEl) subEl.textContent = p >= 100 ? "Fertig" : "Zubereitung";
+      if (subEl) subEl.textContent = p >= 100 ? tr("Fertig", "Done") : tr("Zubereitung", "Brewing");
       sb.classList.toggle("done", p >= 100);
       if (glEl)  glEl.innerHTML = renderDrinkGlass(brewGlassRecipe, p, "stage");
       const len = Math.max(8, (BV.H - BV.G) + (surfaceY(brewGlassRecipe, p) - BV.Y0) * BV.SCALE - BV.N);
@@ -748,7 +794,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
     }
     const currentRecipe = this._pendingRecipe || entityRecipe;
     this._currentRecipeRef = currentRecipe;
-    const currentRecipeLabel = displayDrinkName(currentRecipe);
+    const isDe = isGermanLang(this._hass);
+    const tr = (de, en) => (isDe ? de : en);
+    const currentRecipeLabel = displayDrinkName(currentRecipe, isDe);
 
     if (isBrewing && !this._wasBrewing) {
       const recentClick = this._haBrewStartedAt > 0 && (Date.now() - this._haBrewStartedAt) < 45000;
@@ -763,7 +811,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
     }
     this._wasBrewing = isBrewing;
 
-    const brewDisplayLabel = this._brewInitiatedByHa ? currentRecipeLabel : "Zubereitung";
+    const brewDisplayLabel = this._brewInitiatedByHa ? currentRecipeLabel : tr("Zubereitung", "Brewing");
     const brewGlassRecipe  = this._brewInitiatedByHa ? currentRecipe : "Kaffee";
 
     const profiles       = profileObj?.attributes?.options || [];
@@ -787,11 +835,11 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
     const statusLabel =
       hasAlarm       ? activeAlarms[0] :
-      isHeating      ? "Initialisierung · Aufheizen…" :
-      isPowerCycle   ? (isRinsingOff ? "Ausschalten · Spülen…" : "Initialisierung · Spülen…") :
+      isHeating      ? tr("Initialisierung · Aufheizen…", "Initializing · Heating…") :
+      isPowerCycle   ? (isRinsingOff ? tr("Ausschalten · Spülen…", "Shutting down · Rinsing…") : tr("Initialisierung · Spülen…", "Initializing · Rinsing…")) :
       isBrewing      ? `${brewDisplayLabel}${progress > 0 ? ` · ${Math.round(progress)}%` : ""}` :
-      isIdle         ? `Bereit · ${currentRecipeLabel}` :
-      isOff          ? "Standby" : status;
+      isIdle         ? `${tr("Bereit", "Ready")} · ${currentRecipeLabel}` :
+      isOff          ? "Standby" : translateStatus(status, isDe);
 
     // ── CSS custom properties ─────────────────────────
     const root = this.shadowRoot.getElementById("card-root");
@@ -899,7 +947,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
       if (stageCarousel) stageCarousel.style.display = "none";
       if (stageBrew) {
         stageBrew.style.display = "flex";
-        this._renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayLabel, fillLevel);
+        this._renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayLabel, fillLevel, isDe);
       }
     } else {
       if (stageBrew) { stageBrew.style.display = "none"; stageBrew.dataset.key = ""; stageBrew.innerHTML = ""; }
@@ -909,11 +957,11 @@ class DeLonghiCoffeeCard extends HTMLElement {
       }
       // Carousel tiles
       if (carousel) {
-        const rSig = recipes.join("|");
+        const rSig = `${recipes.join("|")}#${isDe ? "de" : "en"}`;
         if (rSig !== this._recipesSig) {
           this._recipesSig = rSig;
           carousel.innerHTML = recipes.map((d) => {
-            const label = displayDrinkName(d);
+            const label = displayDrinkName(d, isDe);
             return `<button class="drink-tile ${d === currentRecipe ? "active" : ""}" data-quick="${escapeHtml(d)}" title="${escapeHtml(label)}">
                ${renderDrinkGlass(d, 100, "car")}
                <span class="drink-name">${escapeHtml(label)}</span>
@@ -972,8 +1020,8 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
       bodySlot.innerHTML = `
         ${hasAlarms ? `<div class="alarms">${activeAlarms.map((a) => `<span class="alarm-chip">⚠ ${escapeHtml(a)}</span>`).join("")}</div>` : ""}
-        ${hasMeters ? `<div class="meters">${meterHtml("Entkalkung", descaleObj)}${meterHtml("Filter", filterObj)}${meterHtml("Kaffeesatz", groundsObj)}</div>` : ""}
-        ${hasBrews  ? `<div class="footer"><span>${escapeHtml(c.title || "Eletta Ultra")}</span><span>Bezüge gesamt: ${escapeHtml(brewsObj.state)}</span></div>` : ""}
+        ${hasMeters ? `<div class="meters">${meterHtml(tr("Entkalkung", "Descaling"), descaleObj)}${meterHtml("Filter", filterObj)}${meterHtml(tr("Kaffeesatz", "Grounds"), groundsObj)}</div>` : ""}
+        ${hasBrews  ? `<div class="footer"><span>${escapeHtml(c.title || "Eletta Ultra")}</span><span>${tr("Bezüge gesamt", "Total brews")}: ${escapeHtml(brewsObj.state)}</span></div>` : ""}
       `;
     }
   }
