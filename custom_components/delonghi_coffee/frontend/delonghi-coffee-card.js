@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.6.2";
+const CARD_VERSION = "1.6.3";
 const CARD_TAG = "delonghi-coffee-card";
 
 function findDeLonghiEntity(states, suffixRegex, domain) {
@@ -18,6 +18,106 @@ function escapeHtml(val) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function classifyDrink(name) {
+  const n = String(name || "").toLowerCase();
+  if (/hot water|tea/.test(n)) return /tea/.test(n) ? "tea" : "water";
+  const isCold = /iced|cold|over ice/.test(n);
+  const isMilkOnly = /(hot milk|cold milk|babyccino)/.test(n);
+  if (isMilkOnly) return isCold ? "cold_milk" : "hot_milk";
+  const hasMilk = /cappuccino|latte|flat white|macchiato|cortado|galao|galão|leche|lait|milchkaffee|verkeerd/.test(n);
+  if (isCold && hasMilk) return "cold_milk_coffee";
+  if (isCold) return "cold_coffee";
+  if (/latte macchiato|caffe latte|caffè latte|galão|galao|au lait|milchkaffee|verkeerd/.test(n)) {
+    return "layered_milk";
+  }
+  if (hasMilk) return "cappuccino";
+  if (/espresso|ristretto|doppio/.test(n) && !/lungo|americano/.test(n)) {
+    return "espresso";
+  }
+  return "coffee";
+}
+
+function renderDrinkGlass(name) {
+  const kind = classifyDrink(name);
+  const smallCup = kind === "espresso";
+  const tallGlass = ["layered_milk", "cold_milk_coffee", "cold_coffee", "cold_milk", "tea"].includes(kind);
+
+  const cupPath = smallCup
+    ? "M 16 24 L 44 24 L 40 46 Q 39 51 30 51 Q 21 51 20 46 Z"
+    : tallGlass
+    ? "M 15 10 L 45 10 L 41 48 Q 40 53 30 53 Q 20 53 19 48 Z"
+    : "M 14 14 L 46 14 L 42 47 Q 40 52 30 52 Q 20 52 18 47 Z";
+
+  const innerClip = smallCup
+    ? "M 18 26 L 42 26 L 38.5 45 Q 37.5 48.5 30 48.5 Q 22.5 48.5 21.5 45 Z"
+    : tallGlass
+    ? "M 17 12 L 43 12 L 39.5 46.5 Q 38.5 50 30 50 Q 21.5 50 20.5 46.5 Z"
+    : "M 16 16 L 44 16 L 40.5 46 Q 38.5 49.5 30 49.5 Q 21.5 49.5 19.5 46 Z";
+
+  let layers = "";
+  if (kind === "espresso") {
+    layers = `
+      <rect x="16" y="34" width="28" height="16" fill="#3a1e0c"/>
+      <ellipse cx="30" cy="34" rx="11" ry="2.6" fill="#d49b57"/>`;
+  } else if (kind === "coffee") {
+    layers = `
+      <rect x="14" y="22" width="32" height="30" fill="#462511"/>
+      <ellipse cx="30" cy="22" rx="13.5" ry="3" fill="#d9a15b"/>`;
+  } else if (kind === "cappuccino") {
+    layers = `
+      <rect x="14" y="36" width="32" height="16" fill="#e8dfd3"/>
+      <rect x="14" y="27" width="32" height="9" fill="#6f3e1d"/>
+      <rect x="14" y="17" width="32" height="10" fill="#faf6f0"/>
+      <ellipse cx="30" cy="17" rx="13.5" ry="3.2" fill="#ffffff"/>`;
+  } else if (kind === "layered_milk") {
+    layers = `
+      <rect x="15" y="34" width="30" height="18" fill="#efe7dc"/>
+      <rect x="15" y="24" width="30" height="10" fill="#6d3b1a"/>
+      <rect x="15" y="13" width="30" height="11" fill="#fcfaf7"/>
+      <ellipse cx="30" cy="13" rx="12.5" ry="3" fill="#ffffff"/>`;
+  } else if (kind === "hot_milk") {
+    layers = `
+      <rect x="14" y="21" width="32" height="31" fill="#f3ece2"/>
+      <ellipse cx="30" cy="21" rx="13.5" ry="3" fill="#ffffff"/>`;
+  } else if (kind === "cold_milk") {
+    layers = `
+      <rect x="15" y="19" width="30" height="33" fill="#e0f2fe"/>
+      <rect x="21" y="22" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.65)" transform="rotate(-12 24 25)"/>
+      <rect x="31" y="25" width="7" height="7" rx="1.5" fill="rgba(255,255,255,0.55)" transform="rotate(14 34 28)"/>`;
+  } else if (kind === "cold_milk_coffee") {
+    layers = `
+      <rect x="15" y="33" width="30" height="19" fill="#dbeafe"/>
+      <rect x="15" y="23" width="30" height="10" fill="#7c4723"/>
+      <rect x="15" y="14" width="30" height="9" fill="#f0f9ff"/>
+      <rect x="21" y="16" width="6" height="6" rx="1.2" fill="rgba(255,255,255,0.7)" transform="rotate(-10 24 19)"/>`;
+  } else if (kind === "cold_coffee") {
+    layers = `
+      <rect x="15" y="20" width="30" height="32" fill="#472612"/>
+      <rect x="20" y="21" width="7" height="7" rx="1.5" fill="rgba(186,230,253,0.55)" transform="rotate(-15 23 24)"/>
+      <rect x="31" y="23" width="7" height="7" rx="1.5" fill="rgba(186,230,253,0.45)" transform="rotate(16 34 26)"/>`;
+  } else if (kind === "tea") {
+    layers = `
+      <rect x="15" y="20" width="30" height="32" fill="#b45309" fill-opacity="0.78"/>
+      <ellipse cx="30" cy="20" rx="12.5" ry="2.5" fill="#f59e0b" fill-opacity="0.65"/>`;
+  } else {
+    layers = `
+      <rect x="14" y="22" width="32" height="30" fill="#bae6fd" fill-opacity="0.4"/>
+      <ellipse cx="30" cy="22" rx="13" ry="2.5" fill="#e0f2fe" fill-opacity="0.65"/>`;
+  }
+
+  const clipId = `g-${kind}-${smallCup ? "s" : tallGlass ? "t" : "m"}`;
+  return `
+    <svg viewBox="0 0 60 58" class="drink-svg" aria-hidden="true">
+      <defs>
+        <clipPath id="${clipId}"><path d="${innerClip}"/></clipPath>
+      </defs>
+      <path d="${cupPath}" fill="rgba(255,255,255,0.08)" stroke="rgba(226,232,240,0.65)" stroke-width="1.6"/>
+      <g clip-path="url(#${clipId})">${layers}</g>
+      <path d="${innerClip}" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="0.9"/>
+      <path d="${cupPath}" fill="none" stroke="rgba(241,245,249,0.75)" stroke-width="1.4"/>
+    </svg>`;
 }
 
 class DeLonghiCoffeeCard extends HTMLElement {
@@ -191,10 +291,6 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const profiles = profileObj?.attributes?.options || ["1", "2", "3", "4", "5", "6"];
     const currentProfile = profileObj?.state || "1";
 
-    const quickDrinks = ["Espresso", "Cappuccino", "Latte Macchiato", "Long", "Americano"].filter(
-      (d) => recipes.includes(d)
-    );
-
     const activeAlarms = this._hass
       ? Object.entries(this._hass.states)
           .filter(
@@ -258,6 +354,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
         lcGlow = "0 0 8px rgba(248, 250, 252, 0.45)";
       }
     }
+
+    const prevCarousel = this.shadowRoot.getElementById("drink-carousel");
+    const prevScrollLeft = prevCarousel ? prevCarousel.scrollLeft : 0;
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -515,26 +614,61 @@ class DeLonghiCoffeeCard extends HTMLElement {
           border: 1px solid rgba(239, 68, 68, 0.35);
           font-weight: 500;
         }
-        .quick-chips {
+        .carousel-wrap {
+          position: relative;
           display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
+          align-items: center;
         }
-        .quick-chip {
-          padding: 5px 10px;
-          border-radius: 999px;
-          border: 1px solid rgba(255,255,255,0.12);
-          background: rgba(255,255,255,0.04);
+        .drink-carousel {
+          display: flex;
+          gap: 8px;
+          overflow-x: auto;
+          scroll-snap-type: x proximity;
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: none;
+          padding: 4px 2px 6px;
+          width: 100%;
+        }
+        .drink-carousel::-webkit-scrollbar { display: none; }
+        .drink-tile {
+          flex: 0 0 78px;
+          scroll-snap-align: center;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: flex-start;
+          gap: 5px;
+          padding: 8px 6px 7px;
+          border-radius: 12px;
+          border: 1px solid rgba(255,255,255,0.08);
+          background: rgba(15, 17, 22, 0.55);
           color: #d6d3cd;
-          font-size: 12px;
           cursor: pointer;
-          transition: all 0.15s ease;
+          transition: transform 0.14s ease, border-color 0.2s ease, background 0.2s ease;
         }
-        .quick-chip.active {
-          background: rgba(218, 178, 130, 0.22);
-          border-color: #dab282;
-          color: #f8e5cc;
-          font-weight: 600;
+        .drink-tile:active { transform: scale(0.95); }
+        .drink-tile.active {
+          border-color: #c79a63;
+          background: linear-gradient(180deg, rgba(199,154,99,0.22) 0%, rgba(30,24,18,0.85) 100%);
+          box-shadow: 0 0 12px rgba(199,154,99,0.25);
+          color: #fff7ed;
+        }
+        .drink-svg {
+          width: 44px;
+          height: 44px;
+          display: block;
+          filter: drop-shadow(0 2px 4px rgba(0,0,0,0.45));
+        }
+        .drink-name {
+          font-size: 11px;
+          line-height: 1.15;
+          text-align: center;
+          font-weight: 500;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          word-break: break-word;
         }
         .selector-row {
           display: flex;
@@ -686,16 +820,21 @@ class DeLonghiCoffeeCard extends HTMLElement {
           }
 
           ${
-            quickDrinks.length
-              ? `<div class="quick-chips">
-                   ${quickDrinks
-                     .map(
-                       (d) =>
-                         `<button class="quick-chip ${
-                           d === currentRecipe ? "active" : ""
-                         }" data-quick="${escapeHtml(d)}">${escapeHtml(d)}</button>`
-                     )
-                     .join("")}
+            recipes.length
+              ? `<div class="carousel-wrap">
+                   <div class="drink-carousel" id="drink-carousel">
+                     ${recipes
+                       .map(
+                         (d) =>
+                           `<button class="drink-tile ${
+                             d === currentRecipe ? "active" : ""
+                           }" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
+                              ${renderDrinkGlass(d)}
+                              <span class="drink-name">${escapeHtml(d)}</span>
+                            </button>`
+                       )
+                       .join("")}
+                   </div>
                  </div>`
               : ""
           }
@@ -790,6 +929,29 @@ class DeLonghiCoffeeCard extends HTMLElement {
         this._callService("select", "select_option", { entity_id: c.profile_entity, option });
       }
     });
+
+    const carousel = this.shadowRoot.getElementById("drink-carousel");
+    if (carousel) {
+      if (prevScrollLeft > 0) {
+        carousel.scrollLeft = prevScrollLeft;
+      } else {
+        carousel.querySelector(".drink-tile.active")?.scrollIntoView({
+          behavior: "auto",
+          block: "nearest",
+          inline: "center",
+        });
+      }
+      carousel.addEventListener(
+        "wheel",
+        (ev) => {
+          if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+            ev.preventDefault();
+            carousel.scrollLeft += ev.deltaY;
+          }
+        },
+        { passive: false }
+      );
+    }
 
     this.shadowRoot.getElementById("brew-btn")?.addEventListener("click", () => {
       if (c.brew_entity) {
