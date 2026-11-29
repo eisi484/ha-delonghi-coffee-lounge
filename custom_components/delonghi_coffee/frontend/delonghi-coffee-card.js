@@ -1,5 +1,19 @@
-const CARD_VERSION = "1.6.3";
+const CARD_VERSION = "1.6.4";
 const CARD_TAG = "delonghi-coffee-card";
+
+const ALARM_ENTITY_RE =
+  /alarm|wassertank_leer|wassertank_niedrig|wassertank_fehlt|water_tank_low|tank_level|kaffeebohnen_leer|no_coffee|satzbehalter|waste|entkalkung_notig|descale|mahlgrad_zu_fein|ground_fine|mahlwerk_defekt|broken_grinder|bruhgruppe_reinigen|brew_unit_clean|reinigung_erforderlich|clean|ablauf_fehler|drain|bruheinheit_fehler|infuser|motorfehler|motor_pos|heizung_fehler|heater_ntc|luftblase|bubble|imbocco|lufter_fehler|fan|kuhlung_fehler|fridge|allgemeiner_fehler|general|ui_speicherfehler|ui_memory|wlan_ausfall|wifi_down/i;
+const NON_ALARM_SUFFIX_RE = /_(eingesetzt|aktiv|montiert|angeschlossen|online)$/;
+
+function isActiveDeLonghiAlarm(eid, st) {
+  return (
+    eid.startsWith("binary_sensor.") &&
+    /delonghi|de_longhi|ecam/i.test(eid) &&
+    st?.state === "on" &&
+    ALARM_ENTITY_RE.test(eid) &&
+    !NON_ALARM_SUFFIX_RE.test(eid)
+  );
+}
 
 function findDeLonghiEntity(states, suffixRegex, domain) {
   const keys = Object.keys(states).filter(
@@ -39,7 +53,7 @@ function classifyDrink(name) {
   return "coffee";
 }
 
-function renderDrinkGlass(name) {
+function renderDrinkGlass(name, fillPct = 100, prefix = "g") {
   const kind = classifyDrink(name);
   const smallCup = kind === "espresso";
   const tallGlass = ["layered_milk", "cold_milk_coffee", "cold_coffee", "cold_milk", "tea"].includes(kind);
@@ -55,6 +69,12 @@ function renderDrinkGlass(name) {
     : tallGlass
     ? "M 17 12 L 43 12 L 39.5 46.5 Q 38.5 50 30 50 Q 21.5 50 20.5 46.5 Z"
     : "M 16 16 L 44 16 L 40.5 46 Q 38.5 49.5 30 49.5 Q 21.5 49.5 19.5 46 Z";
+
+  const liqTop = smallCup ? 34 : tallGlass ? 13 : 17;
+  const liqBottom = smallCup ? 49 : 50;
+  const clamped = Math.max(0, Math.min(100, Number(fillPct) || 0));
+  const fillH = ((liqBottom - liqTop) * clamped) / 100;
+  const fillY = liqBottom - fillH;
 
   let layers = "";
   if (kind === "espresso") {
@@ -107,14 +127,18 @@ function renderDrinkGlass(name) {
       <ellipse cx="30" cy="22" rx="13" ry="2.5" fill="#e0f2fe" fill-opacity="0.65"/>`;
   }
 
-  const clipId = `g-${kind}-${smallCup ? "s" : tallGlass ? "t" : "m"}`;
+  const clipId = `${prefix}-${kind}-${smallCup ? "s" : tallGlass ? "t" : "m"}`;
+  const fillClipId = `${clipId}-fill`;
   return `
     <svg viewBox="0 0 60 58" class="drink-svg" aria-hidden="true">
       <defs>
         <clipPath id="${clipId}"><path d="${innerClip}"/></clipPath>
+        <clipPath id="${fillClipId}"><rect x="10" y="${fillY.toFixed(1)}" width="40" height="${fillH.toFixed(1)}"/></clipPath>
       </defs>
       <path d="${cupPath}" fill="rgba(255,255,255,0.08)" stroke="rgba(226,232,240,0.65)" stroke-width="1.6"/>
-      <g clip-path="url(#${clipId})">${layers}</g>
+      <g clip-path="url(#${clipId})">
+        <g clip-path="url(#${fillClipId})">${layers}</g>
+      </g>
       <path d="${innerClip}" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="0.9"/>
       <path d="${cupPath}" fill="none" stroke="rgba(241,245,249,0.75)" stroke-width="1.4"/>
     </svg>`;
@@ -234,13 +258,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
       return `${eid}:${st.state}:${attrs.step_description || ""}:${attrs.beverage_dispensing_pct || ""}:${attrs.function_progress || ""}:${(attrs.options || []).length}`;
     });
     const alarms = Object.entries(this._hass.states)
-      .filter(
-        ([eid, st]) =>
-          eid.startsWith("binary_sensor.") &&
-          /delonghi|de_longhi|ecam/i.test(eid) &&
-          st.state === "on" &&
-          /alarm|water_tank_low/i.test(eid)
-      )
+      .filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
       .map(([eid]) => eid);
     return parts.join("|") + "#" + alarms.join(",");
   }
@@ -293,14 +311,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
     const activeAlarms = this._hass
       ? Object.entries(this._hass.states)
-          .filter(
-            ([eid, st]) =>
-              eid.startsWith("binary_sensor.") &&
-              /delonghi|de_longhi|ecam/i.test(eid) &&
-              st.state === "on" &&
-              /alarm|water_tank_low/i.test(eid) &&
-              !/online/i.test(eid)
-          )
+          .filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
           .map(([, st]) =>
             (st.attributes?.friendly_name || "Alarm").replace(/^De'Longhi Coffee Lounge\s*/i, "")
           )
@@ -320,21 +331,26 @@ class DeLonghiCoffeeCard extends HTMLElement {
         </div>`;
     };
 
-    const statusColor = isBusy
+    const hasAlarm = activeAlarms.length > 0;
+    const statusColor = hasAlarm
+      ? "#ef4444"
+      : isBusy
       ? "#f59e0b"
       : isIdle
       ? "#22c55e"
       : "#9ca3af";
 
-    const statusLabel = isIdle
-      ? "Bereit"
+    const statusLabel = hasAlarm
+      ? activeAlarms[0]
+      : isBusy
+      ? `${currentRecipe} · ${stepText || status}${progress > 0 ? ` · ${progress}%` : ""}`
+      : isIdle
+      ? `Bereit · ${currentRecipe}`
       : isOff
       ? "Standby"
-      : stepText
-      ? `${status} · ${stepText}`
       : status;
 
-    const fillLevel = isBusy ? Math.max(18, Math.min(82, progress || 45)) : isIdle ? 25 : 0;
+    const fillLevel = isBusy ? Math.max(0, Math.min(100, progress)) : 0;
 
     let lcColor = "rgba(255, 255, 255, 0.16)";
     let lcTextColor = "#6b7280";
@@ -477,13 +493,23 @@ class DeLonghiCoffeeCard extends HTMLElement {
         }
         .spout-stage {
           position: relative;
-          height: 86px;
-          background: linear-gradient(180deg, #3c3834 0%, #2a2724 72%, #4a4641 72%, #2b2927 100%);
+          height: 112px;
+          background: linear-gradient(180deg, #3c3834 0%, #2a2724 78%, #4a4641 78%, #2b2927 100%);
           display: flex;
           flex-direction: column;
           align-items: center;
           justify-content: flex-start;
           overflow: hidden;
+        }
+        .stage-carousel {
+          width: 100%;
+          padding: 8px 10px 10px;
+          box-sizing: border-box;
+        }
+        .stage-glass .drink-svg {
+          width: 50px;
+          height: 50px;
+          filter: drop-shadow(0 3px 6px rgba(0,0,0,0.55));
         }
         .spout-head {
           width: 52px;
@@ -789,24 +815,40 @@ class DeLonghiCoffeeCard extends HTMLElement {
         <div class="chrome-trim"></div>
 
         <div class="spout-stage">
-          <div class="spout-head">
-            <div class="nozzle"></div>
-            <div class="nozzle"></div>
-          </div>
-          <div class="streams">
-            <div class="stream ${isWarming ? "rinse" : ""}"></div>
-            <div class="stream ${isWarming ? "rinse" : ""}"></div>
-          </div>
-          <div class="cup-wrap">
-            <div class="steam-wrap">
-              <div class="steam"></div>
-              <div class="steam"></div>
-              <div class="steam"></div>
-            </div>
-            <div class="cup">
-              <div class="cup-coffee"></div>
-            </div>
-          </div>
+          ${
+            isBusy
+              ? `<div class="spout-head">
+                   <div class="nozzle"></div>
+                   <div class="nozzle"></div>
+                 </div>
+                 <div class="streams">
+                   <div class="stream ${isWarming ? "rinse" : ""}"></div>
+                   <div class="stream ${isWarming ? "rinse" : ""}"></div>
+                 </div>
+                 <div class="cup-wrap stage-glass">
+                   <div class="steam-wrap">
+                     <div class="steam"></div>
+                     <div class="steam"></div>
+                     <div class="steam"></div>
+                   </div>
+                   ${renderDrinkGlass(currentRecipe, fillLevel, "stage")}
+                 </div>`
+              : `<div class="stage-carousel">
+                   <div class="drink-carousel" id="drink-carousel">
+                     ${recipes
+                       .map(
+                         (d) =>
+                           `<button class="drink-tile ${
+                             d === currentRecipe ? "active" : ""
+                           }" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
+                              ${renderDrinkGlass(d, 100, "car")}
+                              <span class="drink-name">${escapeHtml(d)}</span>
+                            </button>`
+                       )
+                       .join("")}
+                   </div>
+                 </div>`
+          }
           <div class="drip-grate"></div>
         </div>
 
@@ -816,26 +858,6 @@ class DeLonghiCoffeeCard extends HTMLElement {
               ? `<div class="alarms">${activeAlarms
                   .map((a) => `<span class="alarm-chip">⚠ ${escapeHtml(a)}</span>`)
                   .join("")}</div>`
-              : ""
-          }
-
-          ${
-            recipes.length
-              ? `<div class="carousel-wrap">
-                   <div class="drink-carousel" id="drink-carousel">
-                     ${recipes
-                       .map(
-                         (d) =>
-                           `<button class="drink-tile ${
-                             d === currentRecipe ? "active" : ""
-                           }" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
-                              ${renderDrinkGlass(d)}
-                              <span class="drink-name">${escapeHtml(d)}</span>
-                            </button>`
-                       )
-                       .join("")}
-                   </div>
-                 </div>`
               : ""
           }
 

@@ -1124,7 +1124,7 @@ def _select_device(owned: list[dict[str, Any]], entry: ConfigEntry) -> dict[str,
 
 
 _FRONTEND_URL_BASE = "/delonghi_coffee_frontend"
-_CARD_VERSION = "1.6.3"
+_CARD_VERSION = "1.6.4"
 _CARD_URL = f"{_FRONTEND_URL_BASE}/delonghi-coffee-card.js"
 
 
