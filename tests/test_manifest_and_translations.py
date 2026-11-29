@@ -31,6 +31,9 @@ class TestManifestAndTranslations(unittest.TestCase):
         self.assertEqual(manifest["domain"], "delonghi_coffee")
         self.assertTrue(manifest["config_flow"])
         self.assertEqual(hacs["name"], "De'Longhi Coffee Lounge")
+        card_js = COMP / "frontend" / "delonghi-coffee-card.js"
+        self.assertTrue(card_js.is_file())
+        self.assertIn("delonghi-coffee-card", card_js.read_text(encoding="utf-8"))
 
     def test_strings_matches_en_and_de_parity(self) -> None:
         strings = json.loads((COMP / "strings.json").read_text(encoding="utf-8"))

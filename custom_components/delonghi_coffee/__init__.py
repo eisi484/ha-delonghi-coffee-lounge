@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import json
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -21,9 +22,10 @@ import uuid
 
 import voluptuous as vol
 
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -1121,6 +1123,59 @@ def _select_device(owned: list[dict[str, Any]], entry: ConfigEntry) -> dict[str,
 
 
 
+_FRONTEND_URL_BASE = "/delonghi_coffee_frontend"
+_CARD_VERSION = "1.6.0"
+_CARD_URL = f"{_FRONTEND_URL_BASE}/delonghi-coffee-card.js"
+
+
+async def _async_ensure_lovelace_resource(hass: HomeAssistant) -> None:
+    """Register or update the built-in Lovelace card resource in storage mode."""
+    try:
+        lovelace = hass.data.get("lovelace")
+        if lovelace is None:
+            return
+        resources = lovelace.get("resources") if isinstance(lovelace, dict) else getattr(lovelace, "resources", None)
+        if resources is None:
+            return
+        if hasattr(resources, "loaded") and not resources.loaded:
+            await resources.async_load()
+        target_url = f"{_CARD_URL}?v={_CARD_VERSION}"
+        for item in resources.async_items():
+            url = item.get("url", "")
+            if url == _CARD_URL or url.startswith(f"{_CARD_URL}?"):
+                if url != target_url:
+                    await resources.async_update_item(
+                        item["id"],
+                        {"res_type": "module", "url": target_url},
+                    )
+                return
+        await resources.async_create_item({"res_type": "module", "url": target_url})
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Skipping automatic Lovelace resource registration: %s", err)
+
+
+async def _async_register_frontend(hass: HomeAssistant) -> None:
+    """Expose frontend/ static assets and register the custom Lovelace card."""
+    flag_key = f"{DOMAIN}_frontend_registered"
+    if hass.data.get(flag_key):
+        return
+    frontend_dir = Path(__file__).parent / "frontend"
+    if not frontend_dir.is_dir():
+        return
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(_FRONTEND_URL_BASE, str(frontend_dir), cache_headers=False)]
+    )
+    hass.data[flag_key] = True
+
+    if hass.state is CoreState.running:
+        await _async_ensure_lovelace_resource(hass)
+    else:
+        async def _on_started(_event: Any) -> None:
+            await _async_ensure_lovelace_resource(hass)
+
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up De'Longhi Coffee (Coffee Lounge) from a config entry."""
     try:
@@ -1194,6 +1249,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "enable_statistics": enable_stats,
         "water_pulses_per_liter": water_pulses,
     }
+
+    await _async_register_frontend(hass)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

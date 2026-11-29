@@ -19,6 +19,7 @@ Custom integration for Home Assistant providing real-time AWS IoT Core shadow te
 ## ✨ Features
 
 - ☕ **Verified Remote Brewing (`delonghi_coffee.brew` & `delonghi_coffee.stop_brew`, `v1.4.0`):** Start any of the **64** built-in Eletta Ultra recipes by name or ID (with optional `water`, `water_qty2`, `milk`, `aroma`, `length_index`, `profile_id`, `save`) or abort an active brew via local `/ws/lan2lan` first (cloud MQTT fallback), with pre-brew checks for `Idle` status, blocking alarms, safe parameter ranges, and required hot/cold milk carafe or hot-water spout accessories.
+- 🎨 **Built-in Lovelace Custom Card (`custom:delonghi-coffee-card`, `v1.6.0`):** Automatically registered card with power toggle, live status/step & brewing progress bar, recipe dropdown, profile buttons, brew/stop action, active alarm badges, and maintenance bars.
 - 🔌 **Verified Power Control (`switch.power`):** Explicit Power ON (`TurnOnOff: 2`) and Standby/OFF (`TurnOnOff: 1`) over local **`wss://<lan_ip>:443/ws/lan2lan`** with automatic **AWS IoT MQTT** fallback (`<machineName>/commands/request`, `MessageExpiryInterval = 15s`, reply check on `commands/response`, no blind retries or toggles).
 - ⚡ **Real-Time Telemetry (Push):** Immediate shadow updates via persistent AWS IoT MQTT5 push connection (`awscrt`).
 - 🔐 **Passwordless Session Rotation:** Authenticates once via Gigya (`EU`, `EU_US`, `CH` pools) and stores only `sessionToken` + `sessionSecret` (`accounts.getJWT`, 90-day JWT rotation) — your password is never persisted in Home Assistant.
