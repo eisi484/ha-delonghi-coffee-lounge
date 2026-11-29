@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.6.6";
+const CARD_VERSION = "1.6.7";
 const CARD_TAG = "delonghi-coffee-card";
 
 const WATER_ALARM_RE = /wassertank_leer|wassertank_niedrig|wassertank_fehlt|water_tank_low|tank_level/i;
@@ -203,6 +203,10 @@ class DeLonghiCoffeeCard extends HTMLElement {
     this._pendingRecipe = null;
     this._pendingUntil = 0;
     this._skipNextCenter = false;
+    this._shellBuilt = false;
+    this._recipesSig = "";
+    this._carouselTouching = false;
+    this._currentRecipeRef = "Espresso";
   }
 
   setConfig(config) {
@@ -277,114 +281,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
     return eid && this._hass ? this._hass.states[eid] : undefined;
   }
 
-  _render() {
-    if (!this.shadowRoot) return;
-
-    const c = this._config;
-    const statusObj = this._stateObj(c.status_entity);
-    const powerObj = this._stateObj(c.power_entity);
-    const recipeObj = this._stateObj(c.recipe_entity);
-    const profileObj = this._stateObj(c.profile_entity);
-    const descaleObj = this._stateObj(c.descale_entity);
-    const filterObj = this._stateObj(c.filter_entity);
-    const groundsObj = this._stateObj(c.grounds_entity);
-    const brewsObj = this._stateObj(c.brews_entity);
-    const hotFrotherObj = this._stateObj(c.hot_frother_entity);
-    const coldFrotherObj = this._stateObj(c.cold_frother_entity);
-
-    const hasHotFrother = hotFrotherObj?.state === "on";
-    const hasColdFrother = coldFrotherObj?.state === "on";
-
-    const status = statusObj?.state || "Unknown";
-    const statusLow = status.toLowerCase();
-    const isIdle = statusLow === "idle";
-    const isWarming = ["initialization", "rinsing"].includes(statusLow);
-    const isBusy = ["busy", "rinsing", "initialization", "descaling", "brewing"].includes(statusLow);
-    const isOff = ["standby", "off"].includes(statusLow);
-    const isOn = powerObj ? powerObj.state === "on" : !isOff;
-
-    const step = statusObj?.attributes?.step_description;
-    const stepText = step && step !== "Unknown" ? step : "";
-    const dispPct = Number(statusObj?.attributes?.beverage_dispensing_pct ?? 0);
-    const funcPct = Number(statusObj?.attributes?.function_progress ?? 0);
-    const progress = dispPct > 0 ? dispPct : funcPct;
-
-    const recipes = recipeObj?.attributes?.options || [];
-    const entityRecipe = recipeObj?.state || "Espresso";
-    if (this._pendingRecipe && (entityRecipe === this._pendingRecipe || Date.now() > this._pendingUntil)) {
-      this._pendingRecipe = null;
-    }
-    const currentRecipe = this._pendingRecipe || entityRecipe;
-    const profiles = profileObj?.attributes?.options || ["1", "2", "3", "4", "5", "6"];
-    const currentProfile = profileObj?.state || "1";
-
-    const activeAlarmEntries = this._hass
-      ? Object.entries(this._hass.states).filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
-      : [];
-    const activeAlarms = activeAlarmEntries.map(([, st]) =>
-      (st.attributes?.friendly_name || "Alarm").replace(/^De'Longhi Coffee Lounge\s*/i, "")
-    );
-    const hasWaterWarn = activeAlarmEntries.some(([eid]) => WATER_ALARM_RE.test(eid));
-    const hasWasteWarn = activeAlarmEntries.some(([eid]) => WASTE_ALARM_RE.test(eid));
-    const hasMilkCarafe = isOn && (hasHotFrother || hasColdFrother);
-
-    const meter = (label, obj) => {
-      if (!obj || obj.state === "unknown" || obj.state === "unavailable") return "";
-      const val = Math.max(0, Math.min(100, Math.round(Number(obj.state) || 0)));
-      const cls = val >= 95 ? "crit" : val >= 75 ? "warn" : "ok";
-      return `
-        <div class="meter">
-          <div class="meter-head">
-            <span>${escapeHtml(label)}</span>
-            <span class="meter-val">${val}%</span>
-          </div>
-          <div class="meter-track"><div class="meter-fill ${cls}" style="width:${val}%"></div></div>
-        </div>`;
-    };
-
-    const hasAlarm = activeAlarms.length > 0;
-    const statusColor = hasAlarm
-      ? "#ef4444"
-      : isBusy
-      ? "#f59e0b"
-      : isIdle
-      ? "#22c55e"
-      : "#9ca3af";
-
-    const statusLabel = hasAlarm
-      ? activeAlarms[0]
-      : isBusy
-      ? `${currentRecipe} · ${stepText || status}${progress > 0 ? ` · ${progress}%` : ""}`
-      : isIdle
-      ? `Bereit · ${currentRecipe}`
-      : isOff
-      ? "Standby"
-      : status;
-
-    const fillLevel = isBusy ? Math.max(0, Math.min(100, progress)) : 0;
-
-    let lcColor = "rgba(255, 255, 255, 0.16)";
-    let lcTextColor = "#6b7280";
-    let lcGlow = "none";
-    if (isOn) {
-      if (hasHotFrother) {
-        lcColor = "#ef4444";
-        lcTextColor = "#fca5a5";
-        lcGlow = "0 0 10px rgba(239, 68, 68, 0.65)";
-      } else if (hasColdFrother) {
-        lcColor = "#38bdf8";
-        lcTextColor = "#bae6fd";
-        lcGlow = "0 0 10px rgba(56, 189, 248, 0.65)";
-      } else {
-        lcColor = "rgba(248, 250, 252, 0.88)";
-        lcTextColor = "#f8fafc";
-        lcGlow = "0 0 8px rgba(248, 250, 252, 0.45)";
-      }
-    }
-
-    const prevCarousel = this.shadowRoot.getElementById("drink-carousel");
-    const prevScrollLeft = prevCarousel ? prevCarousel.scrollLeft : 0;
-
+  _ensureShell() {
+    if (this._shellBuilt || !this.shadowRoot) return;
+    this._shellBuilt = true;
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; }
@@ -397,8 +296,6 @@ class DeLonghiCoffeeCard extends HTMLElement {
           border: 1px solid rgba(255, 255, 255, 0.08);
           box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
         }
-
-        /* Top Piano-Black Fascia (like Eletta Ultra) */
         .fascia {
           background: linear-gradient(180deg, #101215 0%, #191c21 100%);
           padding: 14px 16px 12px;
@@ -411,29 +308,25 @@ class DeLonghiCoffeeCard extends HTMLElement {
           width: 38px;
           height: 38px;
           border-radius: 50%;
-          border: 2px dotted ${lcColor};
-          box-shadow: ${lcGlow};
+          border: 2px dotted var(--lc-color, rgba(255,255,255,0.16));
+          box-shadow: var(--lc-glow, none);
           display: flex;
           align-items: center;
           justify-content: center;
           font-size: 9px;
           font-weight: 700;
           letter-spacing: 0.4px;
-          color: ${lcTextColor};
+          color: var(--lc-text, #6b7280);
           transition: all 0.3s ease;
         }
-        .lattecrema-ring.busy {
-          animation: spinGlow 4s linear infinite;
-        }
+        .lattecrema-ring.busy { animation: spinGlow 4s linear infinite; }
         @keyframes spinGlow {
           from { transform: rotate(0deg); }
           to { transform: rotate(360deg); }
         }
-
-        /* Center TFT Screen */
         .tft {
-          background: ${isOff ? "#090b0e" : "linear-gradient(180deg, #171d26 0%, #0e131a 100%)"};
-          border: 1px solid ${isBusy ? "rgba(245, 158, 11, 0.45)" : isIdle ? "rgba(34, 197, 94, 0.3)" : "rgba(255,255,255,0.08)"};
+          background: var(--tft-bg, #090b0e);
+          border: 1px solid var(--tft-border, rgba(255,255,255,0.08));
           border-radius: 10px;
           padding: 8px 12px;
           text-align: center;
@@ -443,7 +336,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
         .tft-title {
           font-size: 13px;
           font-weight: 600;
-          color: ${isOff ? "#6b7280" : "#f8fafc"};
+          color: var(--tft-title-color, #f8fafc);
           letter-spacing: 0.2px;
         }
         .tft-status {
@@ -453,14 +346,14 @@ class DeLonghiCoffeeCard extends HTMLElement {
           gap: 6px;
           margin-top: 3px;
           font-size: 12px;
-          color: ${isOff ? "#6b7280" : "#d1d5db"};
+          color: var(--tft-status-color, #d1d5db);
         }
         .dot {
           width: 7px;
           height: 7px;
           border-radius: 50%;
-          background: ${statusColor};
-          box-shadow: 0 0 6px ${statusColor};
+          background: var(--status-color, #9ca3af);
+          box-shadow: 0 0 6px var(--status-color, #9ca3af);
         }
         .dot.busy { animation: pulse 1.2s ease-in-out infinite; }
         @keyframes pulse {
@@ -480,14 +373,13 @@ class DeLonghiCoffeeCard extends HTMLElement {
           background: linear-gradient(90deg, #d97706, #fbbf24);
           transition: width 0.35s ease;
         }
-
         .power-btn {
           width: 38px;
           height: 38px;
           border-radius: 50%;
-          border: 1px solid ${isOn ? "rgba(218, 178, 130, 0.55)" : "rgba(255,255,255,0.15)"};
-          background: ${isOn ? "rgba(218, 178, 130, 0.14)" : "rgba(255,255,255,0.03)"};
-          color: ${isOn ? "#e6c79c" : "#6b7280"};
+          border: 1px solid var(--pwr-border, rgba(255,255,255,0.15));
+          background: var(--pwr-bg, rgba(255,255,255,0.03));
+          color: var(--pwr-color, #6b7280);
           cursor: pointer;
           display: flex;
           align-items: center;
@@ -496,8 +388,6 @@ class DeLonghiCoffeeCard extends HTMLElement {
           transition: transform 0.15s ease, background 0.2s ease;
         }
         .power-btn:active { transform: scale(0.92); }
-
-        /* Chrome Trim + Eletta Ultra Stainless Front Stage */
         .chrome-trim {
           height: 5px;
           background: linear-gradient(90deg, #5c5852 0%, #c8c3bc 25%, #f5f2ed 50%, #c8c3bc 75%, #5c5852 100%);
@@ -543,24 +433,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
           border-radius: 3px;
           text-transform: uppercase;
         }
-        .spout-sub {
-          font-size: 6px;
-          font-weight: 700;
-          letter-spacing: 0.7px;
-          color: #27272a;
-        }
-        .spout-nozzles {
-          display: flex;
-          gap: 12px;
-        }
-        .nozzle {
-          width: 5px;
-          height: 4px;
-          background: #18181b;
-          border-radius: 0 0 3px 3px;
-        }
-
-        /* Dynamic LatteCrema Carafe (Left of Spout, only when attached) */
+        .spout-sub { font-size: 6px; font-weight: 700; letter-spacing: 0.7px; color: #27272a; }
+        .spout-nozzles { display: flex; gap: 12px; }
+        .nozzle { width: 5px; height: 4px; background: #18181b; border-radius: 0 0 3px 3px; }
         .carafe {
           position: absolute;
           left: 14px;
@@ -579,7 +454,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           height: 22px;
           border-radius: 6px 6px 2px 2px;
           background: linear-gradient(90deg, #18181b 0%, #3f3f46 50%, #18181b 100%);
-          border-top: 2px solid ${hasHotFrother ? "#ef4444" : "#38bdf8"};
+          border-top: 2px solid var(--carafe-accent, #38bdf8);
           position: relative;
         }
         .carafe-tube {
@@ -600,8 +475,6 @@ class DeLonghiCoffeeCard extends HTMLElement {
           border: 1px solid rgba(255,255,255,0.45);
           box-shadow: inset 0 0 6px rgba(0,0,0,0.2);
         }
-
-        /* Zone Warning Badges (Water right, Kaffeesatz center-bottom, Trester bottom-left) */
         .zone-warn {
           position: absolute;
           z-index: 5;
@@ -621,7 +494,6 @@ class DeLonghiCoffeeCard extends HTMLElement {
         .zone-water { right: 10px; top: 54px; }
         .zone-grounds { left: 50%; transform: translateX(-50%); bottom: 24px; }
         .zone-tray { left: 10px; bottom: 2px; font-size: 9px; padding: 2px 6px; }
-
         .spout-stage {
           position: relative;
           min-height: 98px;
@@ -635,26 +507,18 @@ class DeLonghiCoffeeCard extends HTMLElement {
           padding: 6px 0 4px;
           box-sizing: border-box;
         }
-        .stage-glass {
+        .stage-brew {
           position: relative;
-          height: 92px;
           display: flex;
           flex-direction: column;
           align-items: center;
           justify-content: flex-end;
         }
-        .stage-glass .drink-svg {
-          width: 54px;
-          height: 54px;
-          filter: drop-shadow(0 3px 6px rgba(0,0,0,0.55));
-        }
         .streams {
           position: relative;
           display: flex;
           gap: 10px;
-          height: 28px;
-          opacity: ${isBusy && !isWarming ? 1 : 0};
-          transition: opacity 0.25s ease;
+          height: 24px;
         }
         .stream {
           width: 3px;
@@ -665,16 +529,14 @@ class DeLonghiCoffeeCard extends HTMLElement {
         }
         .stream.rinse {
           background: linear-gradient(180deg, rgba(186,230,253,0.9) 0%, rgba(125,211,252,0.4) 100%);
-          opacity: ${isWarming ? 1 : 0};
         }
         @keyframes pour {
           0% { transform: scaleY(0.85) translateY(-2px); opacity: 0.9; }
           50% { transform: scaleY(1.05) translateY(1px); opacity: 1; }
           100% { transform: scaleY(0.85) translateY(-2px); opacity: 0.9; }
         }
-        .cup-wrap {
-          position: absolute;
-          bottom: 10px;
+        .stage-glass {
+          position: relative;
           display: flex;
           flex-direction: column;
           align-items: center;
@@ -684,8 +546,6 @@ class DeLonghiCoffeeCard extends HTMLElement {
           gap: 5px;
           height: 14px;
           margin-bottom: -2px;
-          opacity: ${isBusy || isIdle ? 1 : 0};
-          transition: opacity 0.4s ease;
         }
         .steam {
           width: 3px;
@@ -702,24 +562,10 @@ class DeLonghiCoffeeCard extends HTMLElement {
           40% { opacity: 0.55; }
           100% { transform: translateY(-9px) scaleX(1.5); opacity: 0; }
         }
-        .cup {
-          position: relative;
-          width: 34px;
-          height: 24px;
-          border: 2px solid #e5e0d8;
-          border-top: 2px solid #f5f2ed;
-          border-radius: 3px 3px 12px 12px;
-          background: rgba(255,255,255,0.06);
-          overflow: hidden;
-        }
-        .cup-coffee {
-          position: absolute;
-          bottom: 0;
-          left: 0;
-          right: 0;
-          height: ${fillLevel}%;
-          background: linear-gradient(180deg, #d49b57 0%, #5a3214 35%, #3b1e0a 100%);
-          transition: height 0.5s ease;
+        .stage-glass .drink-svg {
+          width: 54px;
+          height: 54px;
+          filter: drop-shadow(0 3px 6px rgba(0,0,0,0.55));
         }
         .drip-grate {
           position: absolute;
@@ -727,19 +573,10 @@ class DeLonghiCoffeeCard extends HTMLElement {
           left: 0;
           right: 0;
           height: 16px;
-          background:
-            repeating-linear-gradient(
-              90deg,
-              #a8a29e 0px,
-              #a8a29e 5px,
-              #18181b 5px,
-              #18181b 9px
-            );
+          background: repeating-linear-gradient(90deg, #a8a29e 0px, #a8a29e 5px, #18181b 5px, #18181b 9px);
           border-top: 2px solid #e7e5e4;
           box-shadow: inset 0 -6px 0 #141416;
         }
-
-        /* Centered Carousel under Spout */
         .drink-carousel {
           display: flex;
           gap: 8px;
@@ -798,11 +635,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           flex-direction: column;
           gap: 12px;
         }
-        .alarms {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-        }
+        .alarms { display: flex; flex-wrap: wrap; gap: 6px; }
         .alarm-chip {
           font-size: 12px;
           padding: 4px 10px;
@@ -812,11 +645,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           border: 1px solid rgba(239, 68, 68, 0.35);
           font-weight: 500;
         }
-        .selector-row {
-          display: flex;
-          gap: 8px;
-          align-items: center;
-        }
+        .selector-row { display: flex; gap: 8px; align-items: center; }
         select.recipe-select {
           flex: 1;
           min-width: 0;
@@ -903,8 +732,211 @@ class DeLonghiCoffeeCard extends HTMLElement {
           justify-content: space-between;
         }
       </style>
+      <ha-card id="card-root">
+        <div id="fascia-slot"></div>
+        <div class="chrome-trim"></div>
+        <div class="machine-front">
+          <div class="front-seam-right"></div>
+          <div id="front-overlays"></div>
+          <div class="spout-head">
+            <div class="spout-brand">De'Longhi</div>
+            <div class="spout-sub">ELETTA ULTRA</div>
+            <div class="spout-nozzles">
+              <div class="nozzle"></div>
+              <div class="nozzle"></div>
+            </div>
+          </div>
+          <div class="spout-stage">
+            <div class="stage-brew" id="stage-brew" style="display:none"></div>
+            <div class="stage-carousel" id="stage-carousel">
+              <div class="drink-carousel" id="drink-carousel"></div>
+            </div>
+          </div>
+          <div class="drip-grate"></div>
+        </div>
+        <div class="body" id="body-slot"></div>
+      </ha-card>
+    `;
 
-      <ha-card>
+    const carousel = this.shadowRoot.getElementById("drink-carousel");
+    if (carousel) {
+      let snapTimer = null;
+      const handleSwipeStop = () => {
+        if (this._carouselTouching) return;
+        const mid = carousel.scrollLeft + carousel.clientWidth / 2;
+        let bestTile = null;
+        let bestDist = Infinity;
+        carousel.querySelectorAll(".drink-tile").forEach((tile) => {
+          const tileMid = tile.offsetLeft + tile.offsetWidth / 2;
+          const dist = Math.abs(tileMid - mid);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestTile = tile;
+          }
+        });
+        const picked = bestTile?.getAttribute("data-quick");
+        if (picked && picked !== this._currentRecipeRef && this._config.recipe_entity) {
+          this._pendingRecipe = picked;
+          this._pendingUntil = Date.now() + 2500;
+          this._skipNextCenter = true;
+          this._lastCenteredRecipe = picked;
+          this._callService("select", "select_option", {
+            entity_id: this._config.recipe_entity,
+            option: picked,
+          });
+          this._render();
+        }
+      };
+
+      carousel.addEventListener("touchstart", () => {
+        this._carouselTouching = true;
+        clearTimeout(snapTimer);
+      }, { passive: true });
+      carousel.addEventListener("touchend", () => {
+        this._carouselTouching = false;
+        clearTimeout(snapTimer);
+        snapTimer = setTimeout(handleSwipeStop, 260);
+      }, { passive: true });
+      carousel.addEventListener("scroll", () => {
+        if (this._carouselTouching) return;
+        clearTimeout(snapTimer);
+        snapTimer = setTimeout(handleSwipeStop, 240);
+      }, { passive: true });
+      carousel.addEventListener("wheel", (ev) => {
+        if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+          ev.preventDefault();
+          carousel.scrollLeft += ev.deltaY;
+        }
+      }, { passive: false });
+    }
+  }
+
+  _render() {
+    if (!this.shadowRoot) return;
+    this._ensureShell();
+
+    const c = this._config;
+    const statusObj = this._stateObj(c.status_entity);
+    const powerObj = this._stateObj(c.power_entity);
+    const recipeObj = this._stateObj(c.recipe_entity);
+    const profileObj = this._stateObj(c.profile_entity);
+    const descaleObj = this._stateObj(c.descale_entity);
+    const filterObj = this._stateObj(c.filter_entity);
+    const groundsObj = this._stateObj(c.grounds_entity);
+    const brewsObj = this._stateObj(c.brews_entity);
+    const hotFrotherObj = this._stateObj(c.hot_frother_entity);
+    const coldFrotherObj = this._stateObj(c.cold_frother_entity);
+
+    const hasHotFrother = hotFrotherObj?.state === "on";
+    const hasColdFrother = coldFrotherObj?.state === "on";
+
+    const status = statusObj?.state || "Unknown";
+    const statusLow = status.toLowerCase();
+    const isIdle = statusLow === "idle";
+    const isWarming = ["initialization", "rinsing"].includes(statusLow);
+    const isBusy = ["busy", "rinsing", "initialization", "descaling", "brewing"].includes(statusLow);
+    const isOff = ["standby", "off"].includes(statusLow);
+    const isOn = powerObj ? powerObj.state === "on" : !isOff;
+
+    const step = statusObj?.attributes?.step_description;
+    const stepText = step && step !== "Unknown" ? step : "";
+    const dispPct = Number(statusObj?.attributes?.beverage_dispensing_pct ?? 0);
+    const funcPct = Number(statusObj?.attributes?.function_progress ?? 0);
+    const progress = dispPct > 0 ? dispPct : funcPct;
+
+    const recipes = recipeObj?.attributes?.options || [];
+    const entityRecipe = recipeObj?.state || "Espresso";
+    if (this._pendingRecipe && (entityRecipe === this._pendingRecipe || Date.now() > this._pendingUntil)) {
+      this._pendingRecipe = null;
+    }
+    const currentRecipe = this._pendingRecipe || entityRecipe;
+    this._currentRecipeRef = currentRecipe;
+    const profiles = profileObj?.attributes?.options || ["1", "2", "3", "4", "5", "6"];
+    const currentProfile = profileObj?.state || "1";
+
+    const activeAlarmEntries = this._hass
+      ? Object.entries(this._hass.states).filter(([eid, st]) => isActiveDeLonghiAlarm(eid, st))
+      : [];
+    const activeAlarms = activeAlarmEntries.map(([, st]) =>
+      (st.attributes?.friendly_name || "Alarm").replace(/^De'Longhi Coffee Lounge\s*/i, "")
+    );
+    const hasWaterWarn = activeAlarmEntries.some(([eid]) => WATER_ALARM_RE.test(eid));
+    const hasWasteWarn = activeAlarmEntries.some(([eid]) => WASTE_ALARM_RE.test(eid));
+    const hasMilkCarafe = isOn && (hasHotFrother || hasColdFrother);
+
+    const meter = (label, obj) => {
+      if (!obj || obj.state === "unknown" || obj.state === "unavailable") return "";
+      const val = Math.max(0, Math.min(100, Math.round(Number(obj.state) || 0)));
+      const cls = val >= 95 ? "crit" : val >= 75 ? "warn" : "ok";
+      return `
+        <div class="meter">
+          <div class="meter-head">
+            <span>${escapeHtml(label)}</span>
+            <span class="meter-val">${val}%</span>
+          </div>
+          <div class="meter-track"><div class="meter-fill ${cls}" style="width:${val}%"></div></div>
+        </div>`;
+    };
+
+    const hasAlarm = activeAlarms.length > 0;
+    const statusColor = hasAlarm
+      ? "#ef4444"
+      : isBusy
+      ? "#f59e0b"
+      : isIdle
+      ? "#22c55e"
+      : "#9ca3af";
+
+    const statusLabel = hasAlarm
+      ? activeAlarms[0]
+      : isBusy
+      ? `${currentRecipe} · ${stepText || status}${progress > 0 ? ` · ${progress}%` : ""}`
+      : isIdle
+      ? `Bereit · ${currentRecipe}`
+      : isOff
+      ? "Standby"
+      : status;
+
+    const fillLevel = isBusy ? Math.max(0, Math.min(100, progress)) : 0;
+
+    let lcColor = "rgba(255, 255, 255, 0.16)";
+    let lcTextColor = "#6b7280";
+    let lcGlow = "none";
+    if (isOn) {
+      if (hasHotFrother) {
+        lcColor = "#ef4444";
+        lcTextColor = "#fca5a5";
+        lcGlow = "0 0 10px rgba(239, 68, 68, 0.65)";
+      } else if (hasColdFrother) {
+        lcColor = "#38bdf8";
+        lcTextColor = "#bae6fd";
+        lcGlow = "0 0 10px rgba(56, 189, 248, 0.65)";
+      } else {
+        lcColor = "rgba(248, 250, 252, 0.88)";
+        lcTextColor = "#f8fafc";
+        lcGlow = "0 0 8px rgba(248, 250, 252, 0.45)";
+      }
+    }
+
+    const root = this.shadowRoot.getElementById("card-root");
+    if (root) {
+      root.style.setProperty("--lc-color", lcColor);
+      root.style.setProperty("--lc-text", lcTextColor);
+      root.style.setProperty("--lc-glow", lcGlow);
+      root.style.setProperty("--status-color", statusColor);
+      root.style.setProperty("--tft-bg", isOff ? "#090b0e" : "linear-gradient(180deg, #171d26 0%, #0e131a 100%)");
+      root.style.setProperty("--tft-border", isBusy ? "rgba(245, 158, 11, 0.45)" : isIdle ? "rgba(34, 197, 94, 0.3)" : "rgba(255,255,255,0.08)");
+      root.style.setProperty("--tft-title-color", isOff ? "#6b7280" : "#f8fafc");
+      root.style.setProperty("--tft-status-color", isOff ? "#6b7280" : "#d1d5db");
+      root.style.setProperty("--pwr-border", isOn ? "rgba(218, 178, 130, 0.55)" : "rgba(255,255,255,0.15)");
+      root.style.setProperty("--pwr-bg", isOn ? "rgba(218, 178, 130, 0.14)" : "rgba(255,255,255,0.03)");
+      root.style.setProperty("--pwr-color", isOn ? "#e6c79c" : "#6b7280");
+      root.style.setProperty("--carafe-accent", hasHotFrother ? "#ef4444" : "#38bdf8");
+    }
+
+    const fasciaSlot = this.shadowRoot.getElementById("fascia-slot");
+    if (fasciaSlot) {
+      fasciaSlot.innerHTML = `
         <div class="fascia">
           <div class="lattecrema-ring ${isBusy ? "busy" : ""}" title="LatteCrema">LC</div>
           <div class="tft">
@@ -926,258 +958,207 @@ class DeLonghiCoffeeCard extends HTMLElement {
                  </button>`
               : `<div></div>`
           }
-        </div>
-
-        <div class="chrome-trim"></div>
-
-        <div class="machine-front">
-          <div class="front-seam-right"></div>
-
-          ${
-            hasMilkCarafe
-              ? `<div class="carafe" title="${hasHotFrother ? "LatteCrema Hot" : "LatteCrema Cool"}">
-                   <div class="carafe-lid"><div class="carafe-tube"></div></div>
-                   <div class="carafe-body"></div>
-                 </div>`
-              : ""
-          }
-
-          ${hasWaterWarn ? `<div class="zone-warn zone-water">💧 Wasser</div>` : ""}
-          ${hasWasteWarn ? `<div class="zone-warn zone-grounds">☕ Kaffeesatz</div>` : ""}
-          ${hasWasteWarn ? `<div class="zone-warn zone-tray">⚠ Trester</div>` : ""}
-
-          <div class="spout-head">
-            <div class="spout-brand">De'Longhi</div>
-            <div class="spout-sub">ELETTA ULTRA</div>
-            <div class="spout-nozzles">
-              <div class="nozzle"></div>
-              <div class="nozzle"></div>
-            </div>
-          </div>
-
-          <div class="spout-stage">
-            ${
-              isBusy
-                ? `<div class="streams">
-                     <div class="stream ${isWarming ? "rinse" : ""}"></div>
-                     <div class="stream ${isWarming ? "rinse" : ""}"></div>
-                   </div>
-                   <div class="stage-glass">
-                     <div class="steam-wrap">
-                       <div class="steam"></div>
-                       <div class="steam"></div>
-                       <div class="steam"></div>
-                     </div>
-                     ${renderDrinkGlass(currentRecipe, fillLevel, "stage")}
-                   </div>`
-                : `<div class="stage-carousel">
-                     <div class="drink-carousel" id="drink-carousel">
-                       ${recipes
-                         .map(
-                           (d) =>
-                             `<button class="drink-tile ${
-                               d === currentRecipe ? "active" : ""
-                             }" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
-                                ${renderDrinkGlass(d, 100, "car")}
-                                <span class="drink-name">${escapeHtml(d)}</span>
-                              </button>`
-                         )
-                         .join("")}
-                     </div>
-                   </div>`
-            }
-          </div>
-
-          <div class="drip-grate"></div>
-        </div>
-
-        <div class="body">
-          ${
-            activeAlarms.length
-              ? `<div class="alarms">${activeAlarms
-                  .map((a) => `<span class="alarm-chip">⚠ ${escapeHtml(a)}</span>`)
-                  .join("")}</div>`
-              : ""
-          }
-
-          <div class="selector-row">
-            ${
-              recipes.length
-                ? `<select class="recipe-select" id="recipe-select">
-                     ${recipes
-                       .map(
-                         (opt) =>
-                           `<option value="${escapeHtml(opt)}" ${
-                             opt === currentRecipe ? "selected" : ""
-                           }>${escapeHtml(opt)}</option>`
-                       )
-                       .join("")}
-                   </select>`
-                : ""
-            }
-            ${
-              c.profile_entity
-                ? `<select class="profile-select" id="profile-select" title="Profil">
-                     ${profiles
-                       .map(
-                         (p) =>
-                           `<option value="${escapeHtml(p)}" ${
-                             p === currentProfile ? "selected" : ""
-                           }>P${escapeHtml(p)}</option>`
-                       )
-                       .join("")}
-                   </select>`
-                : ""
-            }
-          </div>
-
-          ${
-            isBusy && c.stop_entity
-              ? `<button class="action-btn stop" id="stop-btn">
-                   <ha-icon icon="mdi:stop-circle-outline"></ha-icon>
-                   <span>Zubereitung stoppen</span>
-                 </button>`
-              : c.brew_entity
-              ? `<button class="action-btn brew" id="brew-btn" ${!isIdle ? "disabled" : ""}>
-                   <ha-icon icon="mdi:coffee"></ha-icon>
-                   <span>${isIdle ? `Zubereiten · ${escapeHtml(currentRecipe)}` : escapeHtml(statusLabel)}</span>
-                 </button>`
-              : ""
-          }
-
-          ${
-            descaleObj || filterObj || groundsObj
-              ? `<div class="meters">
-                   ${meter("Entkalkung", descaleObj)}
-                   ${meter("Filter", filterObj)}
-                   ${meter("Kaffeesatz", groundsObj)}
-                 </div>`
-              : ""
-          }
-
-          ${
-            brewsObj && brewsObj.state !== "unknown" && brewsObj.state !== "unavailable"
-              ? `<div class="footer"><span>Eletta Ultra</span><span>Bezüge gesamt: ${escapeHtml(brewsObj.state)}</span></div>`
-              : ""
-          }
-        </div>
-      </ha-card>
-    `;
-
-    this.shadowRoot.getElementById("power-btn")?.addEventListener("click", () => {
-      this._callService("switch", "toggle", { entity_id: c.power_entity });
-    });
-
-    this.shadowRoot.getElementById("recipe-select")?.addEventListener("change", (ev) => {
-      const option = ev.target.value;
-      if (option && c.recipe_entity) {
-        this._callService("select", "select_option", { entity_id: c.recipe_entity, option });
-      }
-    });
-
-    this.shadowRoot.querySelectorAll("[data-quick]").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        const option = chip.getAttribute("data-quick");
-        if (option && c.recipe_entity) {
-          this._callService("select", "select_option", { entity_id: c.recipe_entity, option });
-        }
+        </div>`;
+      fasciaSlot.querySelector("#power-btn")?.addEventListener("click", () => {
+        this._callService("switch", "toggle", { entity_id: c.power_entity });
       });
-    });
-
-    this.shadowRoot.getElementById("profile-select")?.addEventListener("change", (ev) => {
-      const option = ev.target.value;
-      if (option && c.profile_entity) {
-        this._callService("select", "select_option", { entity_id: c.profile_entity, option });
-      }
-    });
-
-    const carousel = this.shadowRoot.getElementById("drink-carousel");
-    if (carousel) {
-      const centerTile = (behavior = "auto") => {
-        const tile = carousel.querySelector(".drink-tile.active");
-        if (!tile) return;
-        const targetLeft = tile.offsetLeft - (carousel.clientWidth - tile.offsetWidth) / 2;
-        carousel.scrollTo({ left: Math.max(0, targetLeft), behavior });
-      };
-
-      if (prevScrollLeft > 0) {
-        carousel.scrollLeft = prevScrollLeft;
-      }
-
-      if (this._skipNextCenter) {
-        this._skipNextCenter = false;
-        this._lastCenteredRecipe = currentRecipe;
-      } else if (this._lastCenteredRecipe !== currentRecipe || prevScrollLeft === 0) {
-        this._lastCenteredRecipe = currentRecipe;
-        requestAnimationFrame(() => centerTile("auto"));
-      }
-
-      let touching = false;
-      let snapTimer = null;
-      const handleSwipeStop = () => {
-        if (touching) return;
-        const mid = carousel.scrollLeft + carousel.clientWidth / 2;
-        let bestTile = null;
-        let bestDist = Infinity;
-        carousel.querySelectorAll(".drink-tile").forEach((tile) => {
-          const tileMid = tile.offsetLeft + tile.offsetWidth / 2;
-          const dist = Math.abs(tileMid - mid);
-          if (dist < bestDist) {
-            bestDist = dist;
-            bestTile = tile;
-          }
-        });
-        const picked = bestTile?.getAttribute("data-quick");
-        if (picked && picked !== currentRecipe && c.recipe_entity) {
-          this._pendingRecipe = picked;
-          this._pendingUntil = Date.now() + 2500;
-          this._skipNextCenter = true;
-          this._lastCenteredRecipe = picked;
-          this._callService("select", "select_option", {
-            entity_id: c.recipe_entity,
-            option: picked,
-          });
-        }
-      };
-
-      carousel.addEventListener("touchstart", () => {
-        touching = true;
-        clearTimeout(snapTimer);
-      }, { passive: true });
-      carousel.addEventListener("touchend", () => {
-        touching = false;
-        clearTimeout(snapTimer);
-        snapTimer = setTimeout(handleSwipeStop, 260);
-      }, { passive: true });
-      carousel.addEventListener("scroll", () => {
-        if (touching) return;
-        clearTimeout(snapTimer);
-        snapTimer = setTimeout(handleSwipeStop, 240);
-      }, { passive: true });
-
-      carousel.addEventListener(
-        "wheel",
-        (ev) => {
-          if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
-            ev.preventDefault();
-            carousel.scrollLeft += ev.deltaY;
-          }
-        },
-        { passive: false }
-      );
     }
 
-    this.shadowRoot.getElementById("brew-btn")?.addEventListener("click", () => {
-      if (c.brew_entity) {
-        this._callService("button", "press", { entity_id: c.brew_entity });
-      }
-    });
+    const frontOverlays = this.shadowRoot.getElementById("front-overlays");
+    if (frontOverlays) {
+      frontOverlays.innerHTML = `
+        ${
+          hasMilkCarafe
+            ? `<div class="carafe" title="${hasHotFrother ? "LatteCrema Hot" : "LatteCrema Cool"}">
+                 <div class="carafe-lid"><div class="carafe-tube"></div></div>
+                 <div class="carafe-body"></div>
+               </div>`
+            : ""
+        }
+        ${hasWaterWarn ? `<div class="zone-warn zone-water">💧 Wasser</div>` : ""}
+        ${hasWasteWarn ? `<div class="zone-warn zone-grounds">☕ Kaffeesatz</div>` : ""}
+        ${hasWasteWarn ? `<div class="zone-warn zone-tray">⚠ Trester</div>` : ""}
+      `;
+    }
 
-    this.shadowRoot.getElementById("stop-btn")?.addEventListener("click", () => {
-      if (c.stop_entity) {
-        this._callService("button", "press", { entity_id: c.stop_entity });
+    const stageBrew = this.shadowRoot.getElementById("stage-brew");
+    const stageCarousel = this.shadowRoot.getElementById("stage-carousel");
+    const carousel = this.shadowRoot.getElementById("drink-carousel");
+
+    if (stageBrew && stageCarousel) {
+      if (isBusy) {
+        stageCarousel.style.display = "none";
+        stageBrew.style.display = "flex";
+        stageBrew.innerHTML = `
+          <div class="streams">
+            <div class="stream ${isWarming ? "rinse" : ""}"></div>
+            <div class="stream ${isWarming ? "rinse" : ""}"></div>
+          </div>
+          <div class="stage-glass">
+            <div class="steam-wrap">
+              <div class="steam"></div>
+              <div class="steam"></div>
+              <div class="steam"></div>
+            </div>
+            ${renderDrinkGlass(currentRecipe, fillLevel, "stage")}
+          </div>`;
+      } else {
+        stageBrew.style.display = "none";
+        stageCarousel.style.display = recipes.length ? "block" : "none";
       }
-    });
+    }
+
+    if (carousel) {
+      const rSig = recipes.join("|");
+      if (rSig !== this._recipesSig) {
+        this._recipesSig = rSig;
+        carousel.innerHTML = recipes
+          .map(
+            (d) =>
+              `<button class="drink-tile ${d === currentRecipe ? "active" : ""}" data-quick="${escapeHtml(d)}" title="${escapeHtml(d)}">
+                 ${renderDrinkGlass(d, 100, "car")}
+                 <span class="drink-name">${escapeHtml(d)}</span>
+               </button>`
+          )
+          .join("");
+        carousel.querySelectorAll("[data-quick]").forEach((tile) => {
+          tile.addEventListener("click", () => {
+            const option = tile.getAttribute("data-quick");
+            if (option && this._config.recipe_entity) {
+              this._pendingRecipe = option;
+              this._pendingUntil = Date.now() + 2500;
+              this._skipNextCenter = false;
+              this._lastCenteredRecipe = null;
+              this._callService("select", "select_option", {
+                entity_id: this._config.recipe_entity,
+                option,
+              });
+              this._render();
+            }
+          });
+        });
+      } else {
+        carousel.querySelectorAll(".drink-tile").forEach((tile) => {
+          tile.classList.toggle("active", tile.getAttribute("data-quick") === currentRecipe);
+        });
+      }
+
+      if (!isBusy) {
+        if (this._skipNextCenter) {
+          this._skipNextCenter = false;
+          this._lastCenteredRecipe = currentRecipe;
+        } else if (this._lastCenteredRecipe !== currentRecipe && !this._carouselTouching) {
+          this._lastCenteredRecipe = currentRecipe;
+          requestAnimationFrame(() => {
+            const tile = carousel.querySelector(".drink-tile.active");
+            if (!tile) return;
+            const targetLeft = tile.offsetLeft - (carousel.clientWidth - tile.offsetWidth) / 2;
+            carousel.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+          });
+        }
+      }
+    }
+
+    const bodySlot = this.shadowRoot.getElementById("body-slot");
+    if (bodySlot) {
+      bodySlot.innerHTML = `
+        ${
+          activeAlarms.length
+            ? `<div class="alarms">${activeAlarms
+                .map((a) => `<span class="alarm-chip">⚠ ${escapeHtml(a)}</span>`)
+                .join("")}</div>`
+            : ""
+        }
+        <div class="selector-row">
+          ${
+            recipes.length
+              ? `<select class="recipe-select" id="recipe-select">
+                   ${recipes
+                     .map(
+                       (opt) =>
+                         `<option value="${escapeHtml(opt)}" ${
+                           opt === currentRecipe ? "selected" : ""
+                         }>${escapeHtml(opt)}</option>`
+                     )
+                     .join("")}
+                 </select>`
+              : ""
+          }
+          ${
+            c.profile_entity
+              ? `<select class="profile-select" id="profile-select" title="Profil">
+                   ${profiles
+                     .map(
+                       (p) =>
+                         `<option value="${escapeHtml(p)}" ${
+                           p === currentProfile ? "selected" : ""
+                         }>P${escapeHtml(p)}</option>`
+                     )
+                     .join("")}
+                 </select>`
+              : ""
+          }
+        </div>
+        ${
+          isBusy && c.stop_entity
+            ? `<button class="action-btn stop" id="stop-btn">
+                 <ha-icon icon="mdi:stop-circle-outline"></ha-icon>
+                 <span>Zubereitung stoppen</span>
+               </button>`
+            : c.brew_entity
+            ? `<button class="action-btn brew" id="brew-btn" ${!isIdle ? "disabled" : ""}>
+                 <ha-icon icon="mdi:coffee"></ha-icon>
+                 <span>${isIdle ? `Zubereiten · ${escapeHtml(currentRecipe)}` : escapeHtml(statusLabel)}</span>
+               </button>`
+            : ""
+        }
+        ${
+          descaleObj || filterObj || groundsObj
+            ? `<div class="meters">
+                 ${meter("Entkalkung", descaleObj)}
+                 ${meter("Filter", filterObj)}
+                 ${meter("Kaffeesatz", groundsObj)}
+               </div>`
+            : ""
+        }
+        ${
+          brewsObj && brewsObj.state !== "unknown" && brewsObj.state !== "unavailable"
+            ? `<div class="footer"><span>Eletta Ultra</span><span>Bezüge gesamt: ${escapeHtml(brewsObj.state)}</span></div>`
+            : ""
+        }
+      `;
+
+      bodySlot.querySelector("#recipe-select")?.addEventListener("change", (ev) => {
+        const option = ev.target.value;
+        if (option && c.recipe_entity) {
+          this._pendingRecipe = option;
+          this._pendingUntil = Date.now() + 2500;
+          this._skipNextCenter = false;
+          this._lastCenteredRecipe = null;
+          this._callService("select", "select_option", { entity_id: c.recipe_entity, option });
+          this._render();
+        }
+      });
+
+      bodySlot.querySelector("#profile-select")?.addEventListener("change", (ev) => {
+        const option = ev.target.value;
+        if (option && c.profile_entity) {
+          this._callService("select", "select_option", { entity_id: c.profile_entity, option });
+        }
+      });
+
+      bodySlot.querySelector("#brew-btn")?.addEventListener("click", () => {
+        if (c.brew_entity) {
+          this._callService("button", "press", { entity_id: c.brew_entity });
+        }
+      });
+
+      bodySlot.querySelector("#stop-btn")?.addEventListener("click", () => {
+        if (c.stop_entity) {
+          this._callService("button", "press", { entity_id: c.stop_entity });
+        }
+      });
+    }
   }
 }
 
