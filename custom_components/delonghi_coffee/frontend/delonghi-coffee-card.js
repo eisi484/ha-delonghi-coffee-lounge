@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.6.5";
+const CARD_VERSION = "1.6.6";
 const CARD_TAG = "delonghi-coffee-card";
 
 const WATER_ALARM_RE = /wassertank_leer|wassertank_niedrig|wassertank_fehlt|water_tank_low|tank_level/i;
@@ -200,6 +200,9 @@ class DeLonghiCoffeeCard extends HTMLElement {
     this._config = {};
     this._hass = null;
     this._lastSig = "";
+    this._pendingRecipe = null;
+    this._pendingUntil = 0;
+    this._skipNextCenter = false;
   }
 
   setConfig(config) {
@@ -307,7 +310,11 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const progress = dispPct > 0 ? dispPct : funcPct;
 
     const recipes = recipeObj?.attributes?.options || [];
-    const currentRecipe = recipeObj?.state || "Espresso";
+    const entityRecipe = recipeObj?.state || "Espresso";
+    if (this._pendingRecipe && (entityRecipe === this._pendingRecipe || Date.now() > this._pendingUntil)) {
+      this._pendingRecipe = null;
+    }
+    const currentRecipe = this._pendingRecipe || entityRecipe;
     const profiles = profileObj?.attributes?.options || ["1", "2", "3", "4", "5", "6"];
     const currentProfile = profileObj?.state || "1";
 
@@ -1086,45 +1093,67 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
     const carousel = this.shadowRoot.getElementById("drink-carousel");
     if (carousel) {
-      const centerActive = (behavior = "auto") => {
-        carousel.querySelector(".drink-tile.active")?.scrollIntoView({
-          behavior,
-          block: "nearest",
-          inline: "center",
-        });
+      const centerTile = (behavior = "auto") => {
+        const tile = carousel.querySelector(".drink-tile.active");
+        if (!tile) return;
+        const targetLeft = tile.offsetLeft - (carousel.clientWidth - tile.offsetWidth) / 2;
+        carousel.scrollTo({ left: Math.max(0, targetLeft), behavior });
       };
-      if (this._lastCenteredRecipe !== currentRecipe || prevScrollLeft === 0) {
-        this._lastCenteredRecipe = currentRecipe;
-        requestAnimationFrame(() => centerActive("auto"));
-      } else {
+
+      if (prevScrollLeft > 0) {
         carousel.scrollLeft = prevScrollLeft;
       }
 
+      if (this._skipNextCenter) {
+        this._skipNextCenter = false;
+        this._lastCenteredRecipe = currentRecipe;
+      } else if (this._lastCenteredRecipe !== currentRecipe || prevScrollLeft === 0) {
+        this._lastCenteredRecipe = currentRecipe;
+        requestAnimationFrame(() => centerTile("auto"));
+      }
+
+      let touching = false;
       let snapTimer = null;
-      carousel.addEventListener("scroll", () => {
-        clearTimeout(snapTimer);
-        snapTimer = setTimeout(() => {
-          const mid = carousel.scrollLeft + carousel.clientWidth / 2;
-          let bestTile = null;
-          let bestDist = Infinity;
-          carousel.querySelectorAll(".drink-tile").forEach((tile) => {
-            const tileMid = tile.offsetLeft + tile.offsetWidth / 2;
-            const dist = Math.abs(tileMid - mid);
-            if (dist < bestDist) {
-              bestDist = dist;
-              bestTile = tile;
-            }
-          });
-          const picked = bestTile?.getAttribute("data-quick");
-          if (picked && picked !== currentRecipe && c.recipe_entity) {
-            this._lastCenteredRecipe = picked;
-            this._callService("select", "select_option", {
-              entity_id: c.recipe_entity,
-              option: picked,
-            });
+      const handleSwipeStop = () => {
+        if (touching) return;
+        const mid = carousel.scrollLeft + carousel.clientWidth / 2;
+        let bestTile = null;
+        let bestDist = Infinity;
+        carousel.querySelectorAll(".drink-tile").forEach((tile) => {
+          const tileMid = tile.offsetLeft + tile.offsetWidth / 2;
+          const dist = Math.abs(tileMid - mid);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestTile = tile;
           }
-        }, 220);
-      });
+        });
+        const picked = bestTile?.getAttribute("data-quick");
+        if (picked && picked !== currentRecipe && c.recipe_entity) {
+          this._pendingRecipe = picked;
+          this._pendingUntil = Date.now() + 2500;
+          this._skipNextCenter = true;
+          this._lastCenteredRecipe = picked;
+          this._callService("select", "select_option", {
+            entity_id: c.recipe_entity,
+            option: picked,
+          });
+        }
+      };
+
+      carousel.addEventListener("touchstart", () => {
+        touching = true;
+        clearTimeout(snapTimer);
+      }, { passive: true });
+      carousel.addEventListener("touchend", () => {
+        touching = false;
+        clearTimeout(snapTimer);
+        snapTimer = setTimeout(handleSwipeStop, 260);
+      }, { passive: true });
+      carousel.addEventListener("scroll", () => {
+        if (touching) return;
+        clearTimeout(snapTimer);
+        snapTimer = setTimeout(handleSwipeStop, 240);
+      }, { passive: true });
 
       carousel.addEventListener(
         "wheel",
