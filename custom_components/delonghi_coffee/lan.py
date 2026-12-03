@@ -24,6 +24,7 @@ import inspect
 import ipaddress
 import json
 import secrets
+import socket
 import ssl
 import string
 from typing import Any
@@ -342,6 +343,29 @@ async def _dispatch_status_callback(
         _LOGGER.debug("Ignoring StatusService callback failure: %s", err)
 
 
+def _configure_lan_keepalive(ws: Any) -> None:
+    """Enable TCP keepalive on the upgraded WebSocket transport socket."""
+    get_extra = getattr(ws, "get_extra_info", None)
+    if not callable(get_extra):
+        return
+    sock = get_extra("socket")
+    if sock is None or not hasattr(sock, "setsockopt"):
+        return
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        idle = getattr(socket, "TCP_KEEPIDLE", getattr(socket, "TCP_KEEPALIVE", None))
+        if idle is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, idle, 20)
+        intvl = getattr(socket, "TCP_KEEPINTVL", None)
+        if intvl is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, intvl, 10)
+        cnt = getattr(socket, "TCP_KEEPCNT", None)
+        if cnt is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, cnt, 3)
+    except OSError as err:
+        _LOGGER.debug("Could not enable TCP keepalive on LAN socket: %s", err)
+
+
 async def _open_and_authenticate_ws(
     session: Any,
     *,
@@ -371,6 +395,7 @@ async def _open_and_authenticate_ws(
                 ),
                 timeout=timeout,
             )
+            _configure_lan_keepalive(ws)
             await ws.send_str(build_auth_frame(serial_number=serial_number, jwt=jwt, message=auth_msg))
             auth_raw = await asyncio.wait_for(ws.receive(), timeout=timeout)
             if auth_raw.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
