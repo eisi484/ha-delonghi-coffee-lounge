@@ -101,14 +101,18 @@ from .statistics import (
 _LOGGER = get_logger(__name__)
 
 __all__ = [
+    "CONFIG_SCHEMA",
     "DOMAIN",
     "DeLonghiAPI",
     "DeLonghiApiError",
     "DeLonghiAuthError",
     "DeLonghiMqttClient",
+    "async_setup",
     "async_setup_entry",
     "async_unload_entry",
 ]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 def _deep_merge(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
@@ -1453,6 +1457,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
+    return True
+
+
+async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
+    """Set up the De'Longhi Coffee component and register services once."""
     if not hass.services.has_service(DOMAIN, SERVICE_BLE_PAIR):
         async def _service_ble_pair(call: ServiceCall) -> None:
             await _handle_ble_pair(hass, call)
@@ -1495,7 +1504,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         data = hass.data[DOMAIN].pop(entry.entry_id)
         await data["mqtt"].async_stop()
-        if not hass.data.get(DOMAIN):
-            for service_name in (SERVICE_BLE_PAIR, SERVICE_BREW, SERVICE_STOP_BREW):
-                hass.services.async_remove(DOMAIN, service_name)
     return unload_ok
