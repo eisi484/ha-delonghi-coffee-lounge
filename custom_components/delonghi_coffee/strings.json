@@ -54,6 +54,20 @@
       "description": "The TLS certificate presented by your De'Longhi machine ({machine}) on the local network does not match the pinned fingerprint. Local LAN commands are paused (falling back to cloud) to protect your session token. If you updated the firmware or replaced the Wi-Fi board, open the integration's Configure options and enable \"Reset pinned LAN TLS certificate\"."
     }
   },
+  "exceptions": {
+    "brew_heating_up": {
+      "message": "The machine is still heating up, please wait a moment."
+    },
+    "brew_standby": {
+      "message": "The machine is in standby, please turn it on first."
+    },
+    "brew_busy": {
+      "message": "A beverage is already being prepared."
+    },
+    "brew_not_idle": {
+      "message": "The machine is not ready yet (current status: {status})."
+    }
+  },
   "entity": {
     "sensor": {
       "status": {

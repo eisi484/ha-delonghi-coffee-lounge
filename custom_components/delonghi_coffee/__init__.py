@@ -1116,8 +1116,9 @@ class DeLonghiMqttClient:
                 raise HomeAssistantError(f"Unknown recipe: {recipe!r}")
 
             spec = get_recipe_spec(self.model, recipe_id)
+            status_doc = self.data.get("status")
             try:
-                validate_brew_preconditions(self.data.get("status"), spec=spec)
+                validate_brew_preconditions(status_doc, spec=spec)
                 overrides = {
                     key: val
                     for key, val in (
@@ -1131,6 +1132,29 @@ class DeLonghiMqttClient:
                 }
                 beverage_params = build_beverage_parameters(spec, overrides=overrides)
             except ValueError as err:
+                machine_status = status_doc.get("Status") if isinstance(status_doc, dict) else None
+                status_low = machine_status.casefold() if isinstance(machine_status, str) else ""
+                if "Machine must be Idle before brewing" in str(err):
+                    if status_low == "initialization":
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="brew_heating_up",
+                        ) from err
+                    if status_low in ("standby", "off"):
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="brew_standby",
+                        ) from err
+                    if status_low == "busy":
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="brew_busy",
+                        ) from err
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="brew_not_idle",
+                        translation_placeholders={"status": str(machine_status or "unknown")},
+                    ) from err
                 raise HomeAssistantError(str(err)) from err
 
             request_id = generate_request_id()
