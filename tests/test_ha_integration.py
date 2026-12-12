@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -29,6 +30,13 @@ if HAS_HA_TEST_DEPS:
         SERVICE_STOP_BREW,
     )
     from custom_components.delonghi_coffee.api import DeLonghiAuthError
+    from custom_components.delonghi_coffee.button import (
+        DeLonghiBrewButton,
+        DeLonghiStopBrewButton,
+    )
+    from custom_components.delonghi_coffee.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
     from custom_components.delonghi_coffee.const import (
         CONF_JWT,
         CONF_MACHINE_NAME,
@@ -356,3 +364,136 @@ if HAS_HA_TEST_DEPS:
             await client._async_reconnect()
             await hass.async_block_till_done()
             auth_failed.assert_called_once()
+
+    async def test_button_availability_by_status(hass: HomeAssistant) -> None:
+        """Test brew and stop_brew button availability across machine statuses."""
+        mock_api = _make_mock_api()
+        client = DeLonghiMqttClient(hass, mock_api, "ECAM47080_001", enable_statistics=False)
+        device_info = {"machineName": "ECAM47080_001", "serialNumber": "SN47080", "machineModel": "Eletta Ultra"}
+        brew_btn = DeLonghiBrewButton(client, device_info)
+        stop_btn = DeLonghiStopBrewButton(client, device_info)
+
+        # Disconnected -> both unavailable
+        client.connected = False
+        client.data["status"] = {"Status": "Idle"}
+        assert brew_btn.available is False
+        assert stop_btn.available is False
+
+        # Connected + Idle -> brew available, stop unavailable
+        client.connected = True
+        client.data["status"] = {"Status": "idle"}
+        assert brew_btn.available is True
+        assert stop_btn.available is False
+
+        # Initialization / Standby -> both unavailable
+        for status in ("Initialization", "Standby", "Unknown"):
+            client.data["status"] = {"Status": status}
+            assert brew_btn.available is False
+            assert stop_btn.available is False
+
+        # Busy -> brew unavailable, stop available
+        client.data["status"] = {"Status": "Busy", "BeverageDispensing": 0}
+        assert brew_btn.available is False
+        assert stop_btn.available is True
+
+        # BeverageDispensing > 0 also enables stop
+        client.data["status"] = {"Status": "Idle", "BeverageDispensing": 25}
+        assert stop_btn.available is True
+
+    async def test_diagnostics_status_history_and_redaction(hass: HomeAssistant) -> None:
+        """Test status history ring buffer in diagnostics does not leak IP or serial."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id="user@example.com:sn_secret_47080",
+            title="De'Longhi Eletta Ultra",
+            data={
+                CONF_EMAIL: "user@example.com",
+                CONF_POOL: "EU",
+                CONF_SESSION_TOKEN: "tok_123",
+                CONF_SESSION_SECRET: "sec_123",
+                CONF_JWT: "jwt_123",
+                CONF_MACHINE_NAME: "ECAM47080_SECRET_001",
+                CONF_SERIAL_NUMBER: "SN_SECRET_47080",
+                CONF_MODEL: "Eletta Ultra",
+            },
+        )
+        entry.add_to_hass(hass)
+
+        mock_api = _make_mock_api()
+        client = DeLonghiMqttClient(
+            hass,
+            mock_api,
+            "ECAM47080_SECRET_001",
+            serial_number="SN_SECRET_47080",
+            enable_statistics=False,
+        )
+        client._update_machine_status(
+            {"Status": "Initialization", "LanIpAddress": "192.168.178.91"},
+            source="mqtt:get/accepted",
+            is_delta_update=False,
+            shadow_version=1,
+            shadow_timestamp=1000.0,
+        )
+        client._update_machine_status(
+            {"Status": "Idle"},
+            source="mqtt:update/accepted",
+            is_delta_update=True,
+            shadow_version=2,
+            shadow_timestamp=1010.0,
+        )
+        hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
+            "mqtt": client,
+            "device_info": {
+                "machineName": "ECAM47080_SECRET_001",
+                "serialNumber": "SN_SECRET_47080",
+                "machineModel": "Eletta Ultra",
+            },
+        }
+
+        diag = await async_get_config_entry_diagnostics(hass, entry)
+        history = diag["mqtt"]["status_history"]
+        assert len(history) == 2
+        assert history[-1]["old"] == "Initialization"
+        assert history[-1]["new"] == "Idle"
+        assert history[-1]["source"] == "mqtt:update/accepted"
+        assert "lan_client" in diag["mqtt"]
+
+        dumped = json.dumps(diag)
+        assert "192.168.178.91" not in dumped
+        assert "SN_SECRET_47080" not in dumped
+        assert "ECAM47080_SECRET_001" not in dumped
+
+    async def test_stale_mqtt_shadow_version_is_ignored(hass: HomeAssistant) -> None:
+        """Test older MQTT shadow versions do not overwrite newer MachineStatus state."""
+        mock_api = _make_mock_api()
+        client = DeLonghiMqttClient(hass, mock_api, "ECAM47080_001", enable_statistics=False)
+
+        def _pkt(topic: str, payload: dict) -> SimpleNamespace:
+            return SimpleNamespace(
+                publish_packet=SimpleNamespace(
+                    topic=topic,
+                    payload=json.dumps(payload).encode("utf-8"),
+                )
+            )
+
+        topic_get = "$aws/things/ECAM47080_001/shadow/name/MachineStatus/get/accepted"
+        topic_upd = "$aws/things/ECAM47080_001/shadow/name/MachineStatus/update/accepted"
+
+        client._handle_publish(_pkt(topic_upd, {"version": 10, "timestamp": 200, "state": {"reported": {"Status": "Idle"}}}))
+        client._handle_publish(_pkt(topic_get, {"version": 9, "timestamp": 190, "state": {"reported": {"Status": "Initialization"}}}))
+        assert client.data["status"]["Status"] == "Idle"
+
+    async def test_brew_precondition_error_translation_keys(hass: HomeAssistant) -> None:
+        """Test async_brew_beverage raises translated HomeAssistantError per status."""
+        mock_api = _make_mock_api()
+        client = DeLonghiMqttClient(hass, mock_api, "ECAM47080_001", model="ECAM47080", enable_statistics=False)
+
+        client.data["status"] = {"Status": "Initialization"}
+        with pytest.raises(HomeAssistantError) as err_init:
+            await client.async_brew_beverage(recipe="Espresso")
+        assert err_init.value.translation_key == "brew_heating_up"
+
+        client.data["status"] = {"Status": "Standby"}
+        with pytest.raises(HomeAssistantError) as err_standby:
+            await client.async_brew_beverage(recipe="Espresso")
+        assert err_standby.value.translation_key == "brew_standby"
