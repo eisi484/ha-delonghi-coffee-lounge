@@ -2,6 +2,18 @@
 
 All notable changes to **De'Longhi Coffee Lounge for Home Assistant** are documented in this file.
 
+## [2.1.0] - Unreleased
+
+### Diagnostics & Status Instrumentation
+- **Status-Change Instrumentation:** Added debug-level logging for every `MachineStatus.Status` transition with source (`mqtt:get/accepted`, `mqtt:update/accepted`, `lan:StatusService(persistent)`, `lan:StatusService(one-shot)`), monotonic timestamp, and MQTT shadow `version`/`timestamp`.
+- **Diagnostics Ring Buffer & LAN2LAN Telemetry:** Exposed the last 50 status transitions (redacted, no IP/serial) and persistent `Lan2LanClient` connect/disconnect timestamps and unsolicited `StatusService` frame counts in integration diagnostics.
+- **Stale Shadow Update Guard:** Added `threading.Lock` synchronization around `MachineStatus` updates and rejected incoming MQTT shadow payloads with an older `version`/`timestamp` than already applied.
+
+### Brew UX
+- **Status-Aware Button Availability:** `button.brew` is now only `available` when connected and `Idle`; `button.stop_brew` is only `available` when connected and brewing is active (`Busy` or `BeverageDispensing > 0`).
+- **Translated Brew Precondition Errors:** Rejected brew attempts now raise localized `HomeAssistantError` messages (DE/EN) for `Initialization`, `Standby`, `Busy`, and other non-`Idle` states.
+- **Custom Card (`v2.1.0`):** Shows `"Heizt auf …"` / `"Heating up …"` during `Initialization` and `"Standby, zuerst einschalten"` / `"Standby, turn on first"` during `Standby`, keeping the card brew button disabled and dimmed until `Idle`.
+
 ## [2.0.0] - 2026-12-12 (Hardening & Security Release)
 
 ### Security & Reliability
