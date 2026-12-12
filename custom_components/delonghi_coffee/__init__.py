@@ -34,6 +34,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .api import DeLonghiAPI, DeLonghiApiError, DeLonghiAuthError, extract_owned_devices
 from .ble_pairing import DeLonghiBleProvisioner, async_aws_confirm_pairing
+from .gigya_auth import jwt_expiry
 from .const import (
     COMMAND_EXPIRY_SECONDS,
     COMMAND_RESPONSE_TIMEOUT_SECONDS,
@@ -260,6 +261,26 @@ class DeLonghiMqttClient:
             from concurrent.futures import Future
 
             connected_future = Future()
+            initial_connect_done = False
+
+            def _token_needs_rotation() -> bool:
+                exp = jwt_expiry(token)
+                if exp is not None and exp - time.time() < 120:
+                    return True
+                current_jwt = getattr(self.api, "jwt", None)
+                return bool(current_jwt and current_jwt != token)
+
+            def _is_auth_failure(data: Any) -> bool:
+                connack = getattr(data, "connack_packet", None)
+                reason = getattr(connack, "reason_code", None)
+                reason_val = getattr(reason, "value", reason)
+                if reason_val in (134, 135, 138):
+                    return True
+                reason_name = str(getattr(reason, "name", reason or "")).upper()
+                if any(k in reason_name for k in ("NOT_AUTHORIZED", "BAD_USER_NAME", "BANNED")):
+                    return True
+                exc_text = str(getattr(data, "exception", "") or "").upper()
+                return "NOT_AUTHORIZED" in exc_text or "UNAUTHORIZED" in exc_text
 
             def on_success(_data: Any) -> None:
                 self.connected = True
@@ -268,13 +289,29 @@ class DeLonghiMqttClient:
                 self._force_refresh_next = False
                 if not connected_future.done():
                     connected_future.set_result(True)
+                elif initial_connect_done and not self._stopped and client is self._client:
+                    # awscrt auto-reconnected: refresh subscriptions & shadows off the CRT thread
+                    self.hass.loop.call_soon_threadsafe(self._schedule_resubscribe_on_loop)
                 self._dispatch_update()
 
             def on_failure(data: Any) -> None:
                 self.connected = False
-                self._force_refresh_next = True
+                self._dispatch_update()
                 if not connected_future.done():
+                    self._force_refresh_next = True
                     connected_future.set_exception(getattr(data, "exception", RuntimeError("MQTT connect failed")))
+                    return
+                if self._stopped or client is not self._client:
+                    return
+                if _is_auth_failure(data) or _token_needs_rotation():
+                    _LOGGER.debug(
+                        "De'Longhi MQTT auto-reconnect rejected/expired for %s; refreshing JWT and rebuilding client",
+                        mask_serial(self.machine_name),
+                    )
+                    self._force_refresh_next = True
+                    self.hass.loop.call_soon_threadsafe(self._schedule_reconnect_on_loop, 1)
+                else:
+                    _LOGGER.debug("De'Longhi MQTT auto-reconnect attempt failed: %s", data)
 
             def on_disconnection(data: Any) -> None:
                 session_age = time.monotonic() - self._connected_at if self._connected_at else 0.0
@@ -285,24 +322,23 @@ class DeLonghiMqttClient:
                 exc = getattr(data, "exception", None)
                 if getattr(exc, "name", None) == "AWS_ERROR_MQTT5_USER_REQUESTED_STOP":
                     return
-                # AWS IoT custom authorizers periodically disconnect established
-                # sessions (DisconnectReasonCode.NOT_AUTHORIZED / 135) when the
-                # authorizer policy TTL elapses. Reconnect quickly reusing the
-                # valid 90-day JWT instead of spamming WARNINGs or Gigya logins.
                 disconnect_pkt = getattr(data, "disconnect_packet", None)
                 reason_code = getattr(disconnect_pkt, "reason_code", None)
                 reason_val = getattr(reason_code, "value", reason_code)
-                if reason_val == 135 and session_age >= 60.0:
+                if reason_val == 135 and (_token_needs_rotation() or session_age < 15.0):
                     _LOGGER.debug(
-                        "De'Longhi MQTT session rotated by AWS IoT after %.0fs (reason 135); reconnecting",
+                        "De'Longhi MQTT disconnected with reason 135 (session_age=%.0fs); refreshing JWT",
                         session_age,
                     )
-                    self._force_refresh_next = False
+                    self._force_refresh_next = True
                     self.hass.loop.call_soon_threadsafe(self._schedule_reconnect_on_loop, 1)
                 else:
-                    _LOGGER.warning("De'Longhi MQTT disconnected: %s", data)
-                    self._force_refresh_next = session_age < 30.0
-                    self.hass.loop.call_soon_threadsafe(self._schedule_reconnect_on_loop)
+                    # Let awscrt handle transport/session-TTL reconnects natively without client churn
+                    _LOGGER.debug(
+                        "De'Longhi MQTT disconnected (reason=%s, session_age=%.0fs); awscrt auto-reconnect active",
+                        reason_val,
+                        session_age,
+                    )
 
             def on_publish(publish_packet_data: Any) -> None:
                 self._handle_publish(publish_packet_data)
@@ -320,6 +356,9 @@ class DeLonghiMqttClient:
                 bootstrap=client_bootstrap,
                 tls_ctx=tls_ctx,
                 connect_options=connect_options,
+                session_behavior=mqtt5.ClientSessionBehaviorType.REJOIN_POST_SUCCESS,
+                min_reconnect_delay_ms=1000,
+                max_reconnect_delay_ms=60000,
                 websocket_handshake_transform=ws_handshake_transform,
                 on_lifecycle_event_connection_success_fn=on_success,
                 on_lifecycle_event_connection_failure_fn=on_failure,
@@ -340,6 +379,7 @@ class DeLonghiMqttClient:
 
             self._client = client
             self._subscribe_and_request(mqtt5)
+            initial_connect_done = True
             _LOGGER.info("De'Longhi MQTT connected for %s", mask_serial(self.machine_name))
             if self._wants_optional_shadows():
                 self.hass.loop.call_soon_threadsafe(self._schedule_statistics_fetch_on_loop)
@@ -352,6 +392,33 @@ class DeLonghiMqttClient:
 
     async def _async_fetch_statistics(self) -> None:
         await self.hass.async_add_executor_job(self.request_statistics_refresh)
+
+    def _resubscribe_blocking(self) -> None:
+        from awscrt import mqtt5
+
+        with self._connect_lock:
+            if self._stopped or self._client is None:
+                return
+            self._subscribe_and_request(mqtt5)
+
+    async def _async_resubscribe(self) -> None:
+        try:
+            await self.hass.async_add_executor_job(self._resubscribe_blocking)
+            if self._wants_optional_shadows():
+                self._schedule_statistics_fetch_on_loop()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug(
+                "De'Longhi MQTT resubscribe after auto-reconnect failed (%s)",
+                type(err).__name__,
+            )
+
+    @callback
+    def _schedule_resubscribe_on_loop(self) -> None:
+        if not self._stopped and self._client is not None:
+            self.hass.async_create_background_task(
+                self._async_resubscribe(),
+                f"{DOMAIN} MQTT resubscribe ({mask_serial(self.machine_name)})",
+            )
 
     @callback
     def _schedule_statistics_fetch_on_loop(self) -> None:
