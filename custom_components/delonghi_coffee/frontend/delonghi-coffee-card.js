@@ -1603,6 +1603,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const carousel      = this.shadowRoot.getElementById("drink-carousel");
 
     if (isActive) {
+      this._carouselWasHidden = true;
       if (stageCarousel) stageCarousel.style.display = "none";
       if (stageAlarm)    stageAlarm.style.display = "none";
       if (stageBrew) {
@@ -1610,6 +1611,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
         this._renderBrewStage(isBrewing, isHeating, isRinsingOff, brewGlassRecipe, brewDisplayLabel, fillLevel, stepText, isDe);
       }
     } else if (showAlarmInDisplay && primaryAlarm) {
+      this._carouselWasHidden = true;
       this._brewAnimCtx = null;
       if (stageBrew)     { stageBrew.style.display = "none"; stageBrew.dataset.key = ""; stageBrew.innerHTML = ""; }
       if (stageCarousel) stageCarousel.style.display = "none";
@@ -1629,6 +1631,10 @@ class DeLonghiCoffeeCard extends HTMLElement {
       if (stageCarousel) {
         stageCarousel.style.display = "flex";
         stageCarousel.classList.toggle("locked", !isIdle);
+      }
+      if (this._carouselWasHidden) {
+        this._carouselWasHidden = false;
+        this._lastCenteredRecipe = null;
       }
       // Carousel tiles (sorted by recently brewed, then brew count)
       if (carousel) {
@@ -1666,10 +1672,10 @@ class DeLonghiCoffeeCard extends HTMLElement {
 
         if (!this._skipNextCenter) {
           if (this._lastCenteredRecipe !== currentRecipe && !this._carouselTouching) {
-            this._lastCenteredRecipe = currentRecipe;
             requestAnimationFrame(() => {
               const tile = carousel.querySelector(".drink-tile.active");
-              if (!tile) return;
+              if (!tile || carousel.clientWidth <= 0 || tile.offsetWidth <= 0) return;
+              this._lastCenteredRecipe = currentRecipe;
               const target = tile.offsetLeft - (carousel.clientWidth - tile.offsetWidth) / 2;
               this._programmaticScrollUntil = Date.now() + 650;
               carousel.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
