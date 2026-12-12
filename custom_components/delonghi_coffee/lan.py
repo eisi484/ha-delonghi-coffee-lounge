@@ -23,6 +23,7 @@ from collections.abc import Awaitable, Callable
 import hashlib
 import inspect
 import ipaddress
+import time
 import json
 import secrets
 import socket
@@ -577,6 +578,18 @@ class Lan2LanClient:
         self._connecting = False
         self._connected_event = asyncio.Event()
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._unsolicited_status_count = 0
+        self._last_connect_mono: float | None = None
+        self._last_disconnect_mono: float | None = None
+
+    def get_diagnostics(self) -> dict[str, Any]:
+        """Return redacted runtime diagnostics for the persistent LAN2LAN client."""
+        return {
+            "connected": self.is_connected,
+            "unsolicited_status_count": self._unsolicited_status_count,
+            "last_connect_mono": self._last_connect_mono,
+            "last_disconnect_mono": self._last_disconnect_mono,
+        }
 
     @property
     def is_connected(self) -> bool:
@@ -745,7 +758,12 @@ class Lan2LanClient:
                 self._conn_id = conn_id
                 self._connected_event.set()
                 backoff = self._RECONNECT_INITIAL
-                _LOGGER.debug("Persistent LAN2LAN connected (ConnectionId=%d)", conn_id)
+                self._last_connect_mono = round(time.monotonic(), 3)
+                _LOGGER.debug(
+                    "Persistent LAN2LAN connected (ConnectionId=%d, mono=%.3f)",
+                    conn_id,
+                    self._last_connect_mono,
+                )
 
                 while not self._stopped:
                     msg = await ws.receive()
@@ -761,6 +779,13 @@ class Lan2LanClient:
 
                     status_update = parse_status_service(reply)
                     if status_update is not None:
+                        if not self._pending:
+                            self._unsolicited_status_count += 1
+                            _LOGGER.debug(
+                                "Persistent LAN2LAN unsolicited StatusService #%d (mono=%.3f)",
+                                self._unsolicited_status_count,
+                                time.monotonic(),
+                            )
                         await _dispatch_status_callback(self._on_status, status_update)
                         continue
 
@@ -785,6 +810,12 @@ class Lan2LanClient:
                     "LAN connection closed after sending command; check appliance before retrying."
                 )
                 if ws is not None:
+                    self._last_disconnect_mono = round(time.monotonic(), 3)
+                    _LOGGER.debug(
+                        "Persistent LAN2LAN disconnected (mono=%.3f, unsolicited_frames=%d)",
+                        self._last_disconnect_mono,
+                        self._unsolicited_status_count,
+                    )
                     try:
                         await ws.close()
                     except Exception:  # noqa: BLE001
