@@ -1287,8 +1287,15 @@ def _select_device(owned: list[dict[str, Any]], entry: ConfigEntry) -> dict[str,
 
 
 _FRONTEND_URL_BASE = "/delonghi_coffee_frontend"
-_CARD_VERSION = "1.9.0"
 _CARD_URL = f"{_FRONTEND_URL_BASE}/delonghi-coffee-card.js"
+
+
+async def _async_get_card_version(hass: HomeAssistant) -> str:
+    """Read integration version from manifest.json for Lovelace cache busting."""
+    from homeassistant.loader import async_get_integration
+
+    integration = await async_get_integration(hass, DOMAIN)
+    return str(integration.version)
 
 
 async def _async_ensure_lovelace_resource(hass: HomeAssistant) -> None:
@@ -1302,7 +1309,8 @@ async def _async_ensure_lovelace_resource(hass: HomeAssistant) -> None:
             return
         if hasattr(resources, "loaded") and not resources.loaded:
             await resources.async_load()
-        target_url = f"{_CARD_URL}?v={_CARD_VERSION}"
+        card_version = await _async_get_card_version(hass)
+        target_url = f"{_CARD_URL}?v={card_version}"
         for item in resources.async_items():
             url = item.get("url", "")
             if url == _CARD_URL or url.startswith(f"{_CARD_URL}?"):
