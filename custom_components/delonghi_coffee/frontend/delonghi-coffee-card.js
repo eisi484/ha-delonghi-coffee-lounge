@@ -1,4 +1,4 @@
-const CARD_VERSION = "2.0.0";
+const CARD_VERSION = "2.1.0";
 const CARD_TAG = "delonghi-coffee-card";
 
 // ── Alarm entity matching ────────────────────────────────────────────────────
@@ -1304,7 +1304,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
           </div>
           <div class="bv-right">
             <div class="bv-title">${tr("Initialisierung", "Initializing")}</div>
-            <div class="bv-state heat">${tr("Aufheizen", "Heating")}<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
+            <div class="bv-state heat">${tr("Heizt auf", "Heating up")}<span class="dots"><span>.</span><span>.</span><span>.</span></span></div>
             <div class="bv-bar ind heat"><i></i></div>
           </div>`;
       } else if (!isBrewing) {
@@ -1387,7 +1387,7 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const currMode  = Number(statusObj?.attributes?.current_mode ?? -1);
     const isPowerCycle = !isOffline && (isWarming || currMode === 1 || currMode === 2 || /rins|init|warm|shut|descale/i.test(stepText));
     const isBrewing    = !isOffline && !isPowerCycle && (statusLow === "brewing" || statusLow === "busy");
-    const isHeating    = isPowerCycle && currMode === 1;
+    const isHeating    = isPowerCycle && (currMode === 1 || statusLow === "initialization");
     const isRinsingOff = isPowerCycle && currMode === 2;
     const isActive     = isBrewing || isPowerCycle;
     const isBusy       = isActive;
@@ -1461,11 +1461,11 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const statusLabel =
       isOffline      ? translateStatus(status, isDe) :
       hasAlarm       ? primaryAlarm.title :
-      isHeating      ? tr("Initialisierung · Aufheizen…", "Initializing · Heating…") :
+      isHeating      ? tr("Heizt auf …", "Heating up …") :
       isPowerCycle   ? (isRinsingOff ? tr("Ausschalten · Spülen…", "Shutting down · Rinsing…") : tr("Initialisierung · Spülen…", "Initializing · Spülen…")) :
       isBrewing      ? `${brewDisplayLabel}${progress > 0 ? ` · ${Math.round(progress)}%` : ""}` :
       isIdle         ? `${tr("Bereit", "Ready")} · ${currentRecipeLabel}` :
-      isOff          ? "Standby" : translateStatus(status, isDe);
+      isOff          ? tr("Standby, zuerst einschalten", "Standby, turn on first") : translateStatus(status, isDe);
 
     // ── CSS custom properties ─────────────────────────
     const root = this.shadowRoot.getElementById("card-root");
@@ -1526,7 +1526,13 @@ class DeLonghiCoffeeCard extends HTMLElement {
     const brewBtn = this.shadowRoot.getElementById("brew-btn");
     if (brewBtn) {
       brewBtn.innerHTML = isBrewing ? ICON_STOP : ICON_CUP;
-      brewBtn.title     = isBrewing ? tr("Zubereitung stoppen", "Stop brewing") : tr("Zubereiten", "Brew");
+      brewBtn.title     = isBrewing
+        ? tr("Zubereitung stoppen", "Stop brewing")
+        : isHeating
+          ? tr("Heizt auf …", "Heating up …")
+          : isOff
+            ? tr("Standby, zuerst einschalten", "Standby, turn on first")
+            : tr("Zubereiten", "Brew");
       brewBtn.disabled  = !(isIdle || isBrewing);
       brewBtn.classList.toggle("ready-glow", isIdle && !hasAlarm);
       if (isBrewing) {
