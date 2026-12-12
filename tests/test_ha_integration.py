@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -304,9 +305,17 @@ if HAS_HA_TEST_DEPS:
             TlsContextOptions=lambda: MagicMock(),
         )
 
+        fake_awscrt = SimpleNamespace(io=fake_io, mqtt5=fake_mqtt5)
+
         with (
-            patch("awscrt.io", fake_io),
-            patch("awscrt.mqtt5", fake_mqtt5),
+            patch.dict(
+                sys.modules,
+                {
+                    "awscrt": fake_awscrt,
+                    "awscrt.io": fake_io,
+                    "awscrt.mqtt5": fake_mqtt5,
+                },
+            ),
             patch.object(client, "_schedule_reconnect_on_loop") as mock_sched,
         ):
             await hass.async_add_executor_job(client._connect_blocking)
@@ -326,28 +335,24 @@ if HAS_HA_TEST_DEPS:
             assert client._force_refresh_next is True
             mock_sched.assert_called_once_with(1)
 
-            # 3) Reconnect with DeLonghiAuthError triggers reauth callback
-            mock_api.get_fresh_token.side_effect = DeLonghiAuthError("session expired")
-            await client._async_reconnect()
-            await hass.async_block_till_done()
-            auth_failed.assert_called_once()
-
-            # Reset state for >5 min disconnect warning test
-            client._stopped = False
+            # 3) Reset state on on_success and verify >5 min disconnect logs WARNING once
             mock_sched.reset_mock()
             opts.on_lifecycle_event_connection_success_fn(None)
             assert client._long_disconnect_warned is False
             assert client._auto_reconnect_failures == 0
 
-            with patch(
-                "custom_components.delonghi_coffee.time.monotonic",
-                side_effect=[1000.0, 1000.0, 1301.0],
-            ):
-                opts.on_lifecycle_event_disconnection_fn(SimpleNamespace(exception=None, disconnect_packet=None))
-                opts.on_lifecycle_event_connection_failure_fn(err_data)
-                await hass.async_block_till_done()
+            opts.on_lifecycle_event_disconnection_fn(SimpleNamespace(exception=None, disconnect_packet=None))
+            client._disconnected_at -= 301.0
+            opts.on_lifecycle_event_connection_failure_fn(err_data)
+            await hass.async_block_till_done()
 
             assert client._long_disconnect_warned is True
             assert client._force_refresh_next is True
             mock_sched.assert_called_once_with(1)
             assert "disconnected for >5 minutes" in caplog.text
+
+            # 4) Reconnect with DeLonghiAuthError triggers reauth callback
+            mock_api.get_fresh_token.side_effect = DeLonghiAuthError("session expired")
+            await client._async_reconnect()
+            await hass.async_block_till_done()
+            auth_failed.assert_called_once()
