@@ -69,8 +69,11 @@ The integration automatically registers `/delonghi_coffee_frontend/delonghi-coff
 4. Under **Configure** on the integration entry, you can optionally adjust:
    - **Enable brewing statistics (`BrewingStatisticsTotals` shadow)**
    - **Water flowmeter calibration (`pulses per liter`, default `2500`)**
+   - **Reset pinned LAN TLS certificate** *(clears the stored TOFU fingerprint after a firmware update or mainboard replacement)*
 
 > [!TIP]
+> **Upgrading to v2.0.0:** `v2.0.0` introduces **TOFU LAN TLS certificate pinning** for `/ws/lan2lan` (the machine's SHA-256 certificate fingerprint is pinned automatically on the first successful LAN auth). If the machine's certificate changes later (e.g. after a firmware update or board swap), Home Assistant raises a Repair issue and falls back to Cloud MQTT until you reset the pin under **Settings → Devices & Services → De'Longhi Coffee Lounge → Configure**. See [CHANGELOG.md](CHANGELOG.md) for full details.
+>
 > **Upgrading from v1.0.x / v1.1.0:** Writable settings controls (`select.*` and `UserConf` `switch.*` entities) were removed in `v1.2.0` after live testing proved `MachineSettings/update` (`state.desired`) is not accepted/applied by Daedalus machines (see [Protocol Notes](docs/PROTOCOL_NOTES.md#4-aws-iot-core-policy--why-machinesettings-shadow-writes-fail)). All setting values remain available read-only under **Sensors** and **Diagnostic Binary Sensors**. Old unavailable entities can be deleted from the HA Entity Registry after updating.
 
 ---
@@ -162,7 +165,8 @@ data:
 
 - **Identity & Auth:** Gigya (`accounts.eu1.gigya.com`) with passwordless `sessionToken` + HMAC `getJWT` rotation; pools `EU`, `EU_US`, and `CH` are probed automatically.
 - **Cloud Telemetry & Fallback Commands:** AWS IoT Core (`a2612mo23mfrw1-ats.iot.eu-central-1.amazonaws.com:443`) over MQTT5/WSS (`dlg-prod-token-authorizer`).
-- **Local Commands (`lan2lan`):** Direct TLS WebSocket (`wss://<lan_ip>:443/ws/lan2lan`). Only RFC1918/link-local IPs are accepted (`validate_lan_host` rejects public IPs, loopbacks, and hostnames before transmitting a JWT). See [Protocol Notes](docs/PROTOCOL_NOTES.md) for all observed protocol details and quirks.
+- **Local Commands (`lan2lan`):** Direct TLS WebSocket (`wss://<lan_ip>:443/ws/lan2lan`). Only RFC1918/link-local IPs are accepted (`validate_lan_host` rejects public IPs, loopbacks, and hostnames before transmitting a JWT).
+- **TOFU LAN Certificate Pinning (`v2.0.0`):** On the first successful `/ws/lan2lan` authentication, the machine's peer TLS certificate SHA-256 fingerprint is pinned in the config entry (`lan_cert_sha256`). Subsequent persistent and one-shot connections verify the certificate *before* sending the Gigya JWT; on mismatch, the socket is closed immediately without leaking credentials, Cloud MQTT fallback handles commands, and a Home Assistant Repair issue is created (resettable via **Configure**). See [Protocol Notes](docs/PROTOCOL_NOTES.md) for all observed protocol details and quirks.
 
 ---
 
