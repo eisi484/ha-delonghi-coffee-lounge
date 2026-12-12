@@ -609,7 +609,18 @@ class Lan2LanClient:
                 raise LanUncertainOutcomeError(
                     f"LAN {action_label} sent, but response timed out; check appliance before retrying."
                 ) from None
-            response_matcher(reply)
+            try:
+                matched = response_matcher(reply)
+            except LanUncertainOutcomeError:
+                raise
+            except LanProtocolError as err:
+                raise LanUncertainOutcomeError(
+                    sanitize_text(f"LAN {action_label} reply failed validation: {err}")
+                ) from None
+            if not matched:
+                raise LanUncertainOutcomeError(
+                    f"LAN {action_label} received mismatched reply; check appliance before retrying."
+                )
             return True
         finally:
             self._pending.pop(request_id, None)

@@ -505,3 +505,69 @@ class TestLanProtocol(unittest.TestCase):
 
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             asyncio.run(_scenario())
+
+    def test_persistent_lan2lan_false_response_matcher_raises_uncertain_outcome(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+
+        class _StreamingWS:
+            def __init__(self) -> None:
+                self.queue: asyncio.Queue[_FakeMsg] = asyncio.Queue()
+                self.sent: list[str] = []
+                self.closed = False
+
+            async def send_str(self, data: str) -> None:
+                self.sent.append(data)
+
+            async def receive(self) -> _FakeMsg:
+                return await self.queue.get()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        async def _scenario() -> None:
+            ws = _StreamingWS()
+            ws.queue.put_nowait(
+                _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 4}))
+            )
+            session = _FakeSession([ws])  # type: ignore[list-item]
+
+            async def _token(_force: bool) -> str:
+                return "jwt"
+
+            client = lan.Lan2LanClient(
+                lambda: session,
+                serial_number="SN1",
+                token_getter=_token,
+                on_status=lambda _s: None,
+            )
+            client.update_host("192.168.1.50")
+            for _ in range(20):
+                if client.is_connected:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(client.is_connected)
+
+            async def _push_false_match() -> None:
+                while len(ws.sent) < 2:
+                    await asyncio.sleep(0.005)
+                ws.queue.put_nowait(
+                    _FakeMsg(
+                        _FakeWSMsgType.TEXT,
+                        json.dumps({"Message": "MachineUIResponse", "RequestId": "req-mismatch", "Response": "OK"}),
+                    )
+                )
+
+            pusher = asyncio.create_task(_push_false_match())
+            with self.assertRaises(lan.LanUncertainOutcomeError):
+                await client.async_send_command(
+                    request_id="req-mismatch",
+                    frame_builder=lambda cid: lan.build_machine_ui_frame(
+                        turn_on_off=2, request_id="req-mismatch", connection_id=cid
+                    ),
+                    response_matcher=lambda _r: False,
+                )
+            await pusher
+            await client.async_stop()
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())
