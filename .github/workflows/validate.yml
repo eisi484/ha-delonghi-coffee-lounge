@@ -19,9 +19,9 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install test dependencies
-        run: python -m pip install requests cryptography
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+        run: python -m pip install -r requirements_test.txt
+      - name: Run tests
+        run: pytest tests -v
 
   hassfest:
     name: Hassfest

@@ -1,0 +1,7 @@
+pytest
+pytest-homeassistant-custom-component
+requests
+cryptography
+awscrt
+bleak
+bleak-retry-connector
