@@ -12,7 +12,7 @@ All notable changes to **De'Longhi Coffee Lounge for Home Assistant** are docume
 ### Brew UX
 - **Status-Aware Button Availability:** `button.brew` is now only `available` when connected and `Idle`; `button.stop_brew` is only `available` when connected and brewing is active (`Busy` or `BeverageDispensing > 0`).
 - **Translated Brew Precondition Errors:** Rejected brew attempts now raise localized `HomeAssistantError` messages (DE/EN) for `Initialization`, `Standby`, `Busy`, and other non-`Idle` states.
-- **Custom Card (`v2.1.0`):** Shows `"Heizt auf …"` / `"Heating up …"` during `Initialization` and `"Standby, zuerst einschalten"` / `"Standby, turn on first"` during `Standby`, keeping the card brew button disabled and dimmed until `Idle`.
+- **Custom Card (`v2.1.0`):** Shows `"Heizt auf …"` / `"Heating up …"` during `Initialization` and `"Standby, zuerst einschalten"` / `"Standby, turn on first"` during `Standby`, keeping the card brew button disabled and dimmed until `Idle`. Also fixes drink carousel re-centering when returning from hidden display stages (`Initialization` / `Busy` / alarms).
 
 ## [2.0.0] - 2026-12-12 (Hardening & Security Release)
 
