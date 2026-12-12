@@ -109,6 +109,18 @@ __all__ = [
 ]
 
 
+def _deep_merge(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge `update` into `base`, returning new dicts without mutating inputs."""
+    merged: dict[str, Any] = dict(base) if isinstance(base, dict) else {}
+    for key, value in update.items():
+        existing = merged.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            merged[key] = _deep_merge(existing, value)
+        else:
+            merged[key] = value
+    return merged
+
+
 class DeLonghiMqttClient:
     """Persistent awscrt MQTT5 client with shared CRT resources and backoff."""
 
@@ -555,17 +567,31 @@ class DeLonghiMqttClient:
         if not isinstance(reported, dict):
             return
 
+        is_delta_update = "/update/accepted" in topic
+
         if f"/{SHADOW_MACHINE_STATUS}/" in topic:
-            self.data["status"] = reported
-            lan_ip = reported.get("LanIpAddress")
+            self.data["status"] = (
+                _deep_merge(self.data.get("status", {}), reported)
+                if is_delta_update
+                else reported
+            )
+            lan_ip = self.data["status"].get("LanIpAddress")
             self.hass.loop.call_soon_threadsafe(
                 self._lan_client.update_host,
                 lan_ip if isinstance(lan_ip, str) else None,
             )
         elif f"/{SHADOW_MACHINE_CAPABILITIES}/" in topic:
-            self.data["capabilities"] = reported
+            self.data["capabilities"] = (
+                _deep_merge(self.data.get("capabilities", {}), reported)
+                if is_delta_update
+                else reported
+            )
         elif f"/{SHADOW_MACHINE_SETTINGS}/" in topic:
-            self.data["settings"] = reported
+            self.data["settings"] = (
+                _deep_merge(self.data.get("settings", {}), reported)
+                if is_delta_update
+                else reported
+            )
         elif f"/{SHADOW_BREWING_STATISTICS}/" in topic:
             self.statistics_supported = True
             self.data["statistics"] = parse_brewing_statistics(reported)
@@ -582,9 +608,7 @@ class DeLonghiMqttClient:
     def _apply_status_snapshot(self, reported: dict[str, Any]) -> None:
         """Merge a live MachineStatus dict pushed over LAN2LAN StatusService."""
         if isinstance(reported, dict):
-            merged = dict(self.data.get("status", {}))
-            merged.update(reported)
-            self.data["status"] = merged
+            self.data["status"] = _deep_merge(self.data.get("status", {}), reported)
             self._dispatch_update()
 
     def _send_cloud_command(
