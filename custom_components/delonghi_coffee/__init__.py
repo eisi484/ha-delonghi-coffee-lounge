@@ -34,11 +34,13 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .api import DeLonghiAPI, DeLonghiApiError, DeLonghiAuthError, extract_owned_devices
 from .ble_pairing import DeLonghiBleProvisioner, async_aws_confirm_pairing
+from .gigya_auth import jwt_expiry
 from .const import (
     COMMAND_EXPIRY_SECONDS,
     COMMAND_RESPONSE_TIMEOUT_SECONDS,
     CONF_ENABLE_STATISTICS,
     CONF_JWT,
+    CONF_LAN_CERT_SHA256,
     CONF_MACHINE_NAME,
     CONF_MODEL,
     CONF_POOL,
@@ -99,18 +101,43 @@ from .statistics import (
 _LOGGER = get_logger(__name__)
 
 __all__ = [
+    "CONFIG_SCHEMA",
     "DOMAIN",
     "DeLonghiAPI",
     "DeLonghiApiError",
     "DeLonghiAuthError",
     "DeLonghiMqttClient",
+    "async_setup",
     "async_setup_entry",
     "async_unload_entry",
 ]
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+def _deep_merge(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge `update` into `base`, returning new dicts without mutating inputs.
+
+    Follows AWS IoT Shadow semantics: a `None` value in `update` deletes the key.
+    """
+    merged: dict[str, Any] = dict(base) if isinstance(base, dict) else {}
+    for key, value in update.items():
+        if value is None:
+            merged.pop(key, None)
+            continue
+        existing = merged.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            merged[key] = _deep_merge(existing, value)
+        else:
+            merged[key] = value
+    return merged
+
 
 class DeLonghiMqttClient:
     """Persistent awscrt MQTT5 client with shared CRT resources and backoff."""
+
+    _AUTO_RECONNECT_MAX_FAILURES = 3
+    _LONG_DISCONNECT_SECONDS = 300.0
 
     def __init__(
         self,
@@ -122,6 +149,8 @@ class DeLonghiMqttClient:
         model: str | None = None,
         enable_statistics: bool = DEFAULT_ENABLE_STATISTICS,
         on_auth_failed: Any = None,
+        lan_cert_sha256: str | None = None,
+        config_entry: ConfigEntry | None = None,
     ) -> None:
         self.hass = hass
         self.api = api
@@ -130,6 +159,9 @@ class DeLonghiMqttClient:
         self.model = model
         self.enable_statistics = enable_statistics
         self._on_auth_failed = on_auth_failed
+        self._config_entry = config_entry
+        self._lan_cert_sha256: str | None = lan_cert_sha256
+        self._cert_mismatch_warned = False
 
         self.data: dict[str, Any] = {}
         self.connected = False
@@ -140,6 +172,7 @@ class DeLonghiMqttClient:
 
         self._client: Any = None
         self._crt_resources: tuple[Any, Any, Any, Any] | None = None
+        self._crt_lock = threading.Lock()
         self._client_id = f"{MQTT_CLIENT_ID_PREFIX}{uuid.uuid4()}"
         self._stopped = False
         self._connect_lock = threading.Lock()
@@ -147,6 +180,9 @@ class DeLonghiMqttClient:
         self._reconnect_delay = MQTT_RECONNECT_INITIAL_SECONDS
         self._reconnect_scheduled = False
         self._connected_at: float = 0.0
+        self._disconnected_at: float = 0.0
+        self._auto_reconnect_failures: int = 0
+        self._long_disconnect_warned = False
         self._force_refresh_next = False
         self._command_lock = asyncio.Lock()
         self._preferred_lan_auth: str | None = None
@@ -155,18 +191,70 @@ class DeLonghiMqttClient:
             serial_number=serial_number,
             token_getter=self._async_get_lan_token,
             on_status=self._apply_status_snapshot,
+            expected_cert_sha256=lan_cert_sha256,
+            on_cert_fingerprint=self._on_lan_cert_fingerprint,
+            on_cert_mismatch=self._on_lan_cert_mismatch,
         )
         self._command_waiter_lock = threading.Lock()
         self._command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
 
+    @callback
+    def update_lan_cert_sha256(self, cert_sha256: str | None) -> None:
+        """Update or reset the pinned LAN TLS certificate fingerprint."""
+        self._lan_cert_sha256 = cert_sha256
+        if cert_sha256 is None:
+            self._cert_mismatch_warned = False
+        self._lan_client.update_cert_sha256(cert_sha256)
+
+    @callback
+    def _on_lan_cert_fingerprint(self, fingerprint: str) -> None:
+        """Persist a newly observed TOFU LAN TLS certificate SHA-256."""
+        self._lan_cert_sha256 = fingerprint
+        self._cert_mismatch_warned = False
+        self._lan_client.update_cert_sha256(fingerprint)
+        if self._config_entry is None:
+            return
+        current = self.hass.config_entries.async_get_entry(self._config_entry.entry_id)
+        if current is not None and current.data.get(CONF_LAN_CERT_SHA256) != fingerprint:
+            self.hass.config_entries.async_update_entry(
+                current,
+                data={**current.data, CONF_LAN_CERT_SHA256: fingerprint},
+            )
+
+    @callback
+    def _on_lan_cert_mismatch(self, _observed: str | None) -> None:
+        """Log once and raise a HA Repair issue when the machine TLS certificate changes."""
+        if not self._cert_mismatch_warned:
+            self._cert_mismatch_warned = True
+            _LOGGER.warning(
+                "LAN TLS certificate mismatch for %s; refusing local auth and falling back to cloud",
+                mask_serial(self.machine_name),
+            )
+        if self._config_entry is None:
+            return
+        from homeassistant.helpers import issue_registry as ir
+
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            f"lan_cert_mismatch_{self._config_entry.entry_id}",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="lan_cert_mismatch",
+            translation_placeholders={"machine": mask_serial(self.machine_name)},
+        )
+
     def _ensure_crt_resources(self, io_mod: Any) -> tuple[Any, Any, Any, Any]:
-        if self._crt_resources is None:
-            event_loop_group = io_mod.EventLoopGroup(1)
-            host_resolver = io_mod.DefaultHostResolver(event_loop_group)
-            client_bootstrap = io_mod.ClientBootstrap(event_loop_group, host_resolver)
-            tls_ctx = io_mod.ClientTlsContext(io_mod.TlsContextOptions())
-            self._crt_resources = (event_loop_group, host_resolver, client_bootstrap, tls_ctx)
-        return self._crt_resources
+        with self._crt_lock:
+            if self._stopped:
+                raise RuntimeError("De'Longhi MQTT client stopped")
+            if self._crt_resources is None:
+                event_loop_group = io_mod.EventLoopGroup(1)
+                host_resolver = io_mod.DefaultHostResolver(event_loop_group)
+                client_bootstrap = io_mod.ClientBootstrap(event_loop_group, host_resolver)
+                tls_ctx = io_mod.ClientTlsContext(io_mod.TlsContextOptions())
+                self._crt_resources = (event_loop_group, host_resolver, client_bootstrap, tls_ctx)
+            return self._crt_resources
 
     async def async_start(self) -> None:
         """Connect initially in the executor and schedule retries on failure."""
@@ -206,7 +294,8 @@ class DeLonghiMqttClient:
                     client.stop()
                 except Exception:  # noqa: BLE001
                     _LOGGER.debug("Error stopping awscrt MQTT client", exc_info=True)
-            self._crt_resources = None
+            with self._crt_lock:
+                self._crt_resources = None
 
     def _notify_auth_failed(self) -> None:
         self._stopped = True
@@ -248,49 +337,112 @@ class DeLonghiMqttClient:
             from concurrent.futures import Future
 
             connected_future = Future()
+            initial_connect_done = False
+
+            def _token_needs_rotation() -> bool:
+                exp = jwt_expiry(token)
+                if exp is not None and exp - time.time() < 120:
+                    return True
+                current_jwt = getattr(self.api, "jwt", None)
+                return bool(current_jwt and current_jwt != token)
+
+            def _is_auth_failure(data: Any) -> bool:
+                connack = getattr(data, "connack_packet", None)
+                reason = getattr(connack, "reason_code", None)
+                reason_val = getattr(reason, "value", reason)
+                if reason_val in (134, 135, 138):
+                    return True
+                reason_name = str(getattr(reason, "name", reason or "")).upper()
+                if any(k in reason_name for k in ("NOT_AUTHORIZED", "BAD_USER_NAME", "BANNED")):
+                    return True
+                exc_text = str(getattr(data, "exception", "") or "").upper()
+                return "NOT_AUTHORIZED" in exc_text or "UNAUTHORIZED" in exc_text
 
             def on_success(_data: Any) -> None:
                 self.connected = True
                 self._connected_at = time.monotonic()
+                self._disconnected_at = 0.0
+                self._auto_reconnect_failures = 0
+                self._long_disconnect_warned = False
                 self._reconnect_delay = MQTT_RECONNECT_INITIAL_SECONDS
                 self._force_refresh_next = False
                 if not connected_future.done():
                     connected_future.set_result(True)
+                elif initial_connect_done and not self._stopped and client is self._client:
+                    # awscrt auto-reconnected: refresh subscriptions & shadows off the CRT thread
+                    self.hass.loop.call_soon_threadsafe(self._schedule_resubscribe_on_loop)
                 self._dispatch_update()
 
             def on_failure(data: Any) -> None:
                 self.connected = False
-                self._force_refresh_next = True
+                self._dispatch_update()
                 if not connected_future.done():
+                    self._force_refresh_next = True
                     connected_future.set_exception(getattr(data, "exception", RuntimeError("MQTT connect failed")))
+                    return
+                if self._stopped or client is not self._client:
+                    return
+                self._auto_reconnect_failures += 1
+                if self._disconnected_at == 0.0:
+                    self._disconnected_at = time.monotonic()
+                disconnect_elapsed = time.monotonic() - self._disconnected_at
+                long_disconnect = disconnect_elapsed > self._LONG_DISCONNECT_SECONDS
+                if (
+                    _is_auth_failure(data)
+                    or _token_needs_rotation()
+                    or self._auto_reconnect_failures >= self._AUTO_RECONNECT_MAX_FAILURES
+                    or long_disconnect
+                ):
+                    if long_disconnect and not self._long_disconnect_warned:
+                        self._long_disconnect_warned = True
+                        _LOGGER.warning(
+                            "De'Longhi MQTT disconnected for >5 minutes for %s; refreshing JWT and rebuilding client",
+                            mask_serial(self.machine_name),
+                        )
+                    else:
+                        _LOGGER.debug(
+                            "De'Longhi MQTT auto-reconnect rejected/expired or failed (%d failures, %.0fs disconnected) for %s; refreshing JWT and rebuilding client",
+                            self._auto_reconnect_failures,
+                            disconnect_elapsed,
+                            mask_serial(self.machine_name),
+                        )
+                    self._force_refresh_next = True
+                    self.hass.loop.call_soon_threadsafe(self._schedule_reconnect_on_loop, 1)
+                else:
+                    _LOGGER.debug(
+                        "De'Longhi MQTT auto-reconnect attempt %d failed: %s",
+                        self._auto_reconnect_failures,
+                        data,
+                    )
 
             def on_disconnection(data: Any) -> None:
                 session_age = time.monotonic() - self._connected_at if self._connected_at else 0.0
                 self.connected = False
+                if self._disconnected_at == 0.0:
+                    self._disconnected_at = time.monotonic()
                 self._dispatch_update()
                 if self._stopped or client is not self._client:
                     return
                 exc = getattr(data, "exception", None)
                 if getattr(exc, "name", None) == "AWS_ERROR_MQTT5_USER_REQUESTED_STOP":
                     return
-                # AWS IoT custom authorizers periodically disconnect established
-                # sessions (DisconnectReasonCode.NOT_AUTHORIZED / 135) when the
-                # authorizer policy TTL elapses. Reconnect quickly reusing the
-                # valid 90-day JWT instead of spamming WARNINGs or Gigya logins.
                 disconnect_pkt = getattr(data, "disconnect_packet", None)
                 reason_code = getattr(disconnect_pkt, "reason_code", None)
                 reason_val = getattr(reason_code, "value", reason_code)
-                if reason_val == 135 and session_age >= 60.0:
+                if reason_val == 135 and (_token_needs_rotation() or session_age < 15.0):
                     _LOGGER.debug(
-                        "De'Longhi MQTT session rotated by AWS IoT after %.0fs (reason 135); reconnecting",
+                        "De'Longhi MQTT disconnected with reason 135 (session_age=%.0fs); refreshing JWT",
                         session_age,
                     )
-                    self._force_refresh_next = False
+                    self._force_refresh_next = True
                     self.hass.loop.call_soon_threadsafe(self._schedule_reconnect_on_loop, 1)
                 else:
-                    _LOGGER.warning("De'Longhi MQTT disconnected: %s", data)
-                    self._force_refresh_next = session_age < 30.0
-                    self.hass.loop.call_soon_threadsafe(self._schedule_reconnect_on_loop)
+                    # Let awscrt handle transport/session-TTL reconnects natively without client churn
+                    _LOGGER.debug(
+                        "De'Longhi MQTT disconnected (reason=%s, session_age=%.0fs); awscrt auto-reconnect active",
+                        reason_val,
+                        session_age,
+                    )
 
             def on_publish(publish_packet_data: Any) -> None:
                 self._handle_publish(publish_packet_data)
@@ -308,6 +460,9 @@ class DeLonghiMqttClient:
                 bootstrap=client_bootstrap,
                 tls_ctx=tls_ctx,
                 connect_options=connect_options,
+                session_behavior=mqtt5.ClientSessionBehaviorType.REJOIN_POST_SUCCESS,
+                min_reconnect_delay_ms=1000,
+                max_reconnect_delay_ms=60000,
                 websocket_handshake_transform=ws_handshake_transform,
                 on_lifecycle_event_connection_success_fn=on_success,
                 on_lifecycle_event_connection_failure_fn=on_failure,
@@ -328,6 +483,7 @@ class DeLonghiMqttClient:
 
             self._client = client
             self._subscribe_and_request(mqtt5)
+            initial_connect_done = True
             _LOGGER.info("De'Longhi MQTT connected for %s", mask_serial(self.machine_name))
             if self._wants_optional_shadows():
                 self.hass.loop.call_soon_threadsafe(self._schedule_statistics_fetch_on_loop)
@@ -340,6 +496,33 @@ class DeLonghiMqttClient:
 
     async def _async_fetch_statistics(self) -> None:
         await self.hass.async_add_executor_job(self.request_statistics_refresh)
+
+    def _resubscribe_blocking(self) -> None:
+        from awscrt import mqtt5
+
+        with self._connect_lock:
+            if self._stopped or self._client is None:
+                return
+            self._subscribe_and_request(mqtt5)
+
+    async def _async_resubscribe(self) -> None:
+        try:
+            await self.hass.async_add_executor_job(self._resubscribe_blocking)
+            if self._wants_optional_shadows():
+                self._schedule_statistics_fetch_on_loop()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug(
+                "De'Longhi MQTT resubscribe after auto-reconnect failed (%s)",
+                type(err).__name__,
+            )
+
+    @callback
+    def _schedule_resubscribe_on_loop(self) -> None:
+        if not self._stopped and self._client is not None:
+            self.hass.async_create_background_task(
+                self._async_resubscribe(),
+                f"{DOMAIN} MQTT resubscribe ({mask_serial(self.machine_name)})",
+            )
 
     @callback
     def _schedule_statistics_fetch_on_loop(self) -> None:
@@ -407,7 +590,12 @@ class DeLonghiMqttClient:
             _LOGGER.debug("De'Longhi optional shadows skipped: token unavailable", exc_info=True)
             return
 
-        _, _, client_bootstrap, tls_ctx = self._ensure_crt_resources(io)
+        if self._stopped:
+            return
+        try:
+            _, _, client_bootstrap, tls_ctx = self._ensure_crt_resources(io)
+        except RuntimeError:
+            return
         connected_future: Future[bool] = Future()
         done_event = threading.Event()
         pending_lock = threading.Lock()
@@ -555,17 +743,31 @@ class DeLonghiMqttClient:
         if not isinstance(reported, dict):
             return
 
+        is_delta_update = "/update/accepted" in topic
+
         if f"/{SHADOW_MACHINE_STATUS}/" in topic:
-            self.data["status"] = reported
-            lan_ip = reported.get("LanIpAddress")
+            self.data["status"] = (
+                _deep_merge(self.data.get("status", {}), reported)
+                if is_delta_update
+                else reported
+            )
+            lan_ip = self.data["status"].get("LanIpAddress")
             self.hass.loop.call_soon_threadsafe(
                 self._lan_client.update_host,
                 lan_ip if isinstance(lan_ip, str) else None,
             )
         elif f"/{SHADOW_MACHINE_CAPABILITIES}/" in topic:
-            self.data["capabilities"] = reported
+            self.data["capabilities"] = (
+                _deep_merge(self.data.get("capabilities", {}), reported)
+                if is_delta_update
+                else reported
+            )
         elif f"/{SHADOW_MACHINE_SETTINGS}/" in topic:
-            self.data["settings"] = reported
+            self.data["settings"] = (
+                _deep_merge(self.data.get("settings", {}), reported)
+                if is_delta_update
+                else reported
+            )
         elif f"/{SHADOW_BREWING_STATISTICS}/" in topic:
             self.statistics_supported = True
             self.data["statistics"] = parse_brewing_statistics(reported)
@@ -582,9 +784,7 @@ class DeLonghiMqttClient:
     def _apply_status_snapshot(self, reported: dict[str, Any]) -> None:
         """Merge a live MachineStatus dict pushed over LAN2LAN StatusService."""
         if isinstance(reported, dict):
-            merged = dict(self.data.get("status", {}))
-            merged.update(reported)
-            self.data["status"] = merged
+            self.data["status"] = _deep_merge(self.data.get("status", {}), reported)
             self._dispatch_update()
 
     def _send_cloud_command(
@@ -649,6 +849,8 @@ class DeLonghiMqttClient:
             return False
 
         self._lan_client.update_host(lan_ip)
+        if not self._lan_client.is_connected:
+            await self._lan_client.async_wait_connected(timeout=3.0)
         if await self._lan_client.async_send_command(
             request_id=request_id,
             frame_builder=frame_builder,
@@ -672,6 +874,9 @@ class DeLonghiMqttClient:
                 on_status=self._apply_status_snapshot,
                 action_label=action_label,
                 preferred_auth=preferred,
+                expected_cert_sha256=self._lan_cert_sha256,
+                on_cert_fingerprint=self._on_lan_cert_fingerprint,
+                on_cert_mismatch=self._on_lan_cert_mismatch,
             )
             self._preferred_lan_auth = used_auth
             self._lan_client.preferred_auth = used_auth
@@ -690,6 +895,9 @@ class DeLonghiMqttClient:
                     on_status=self._apply_status_snapshot,
                     action_label=action_label,
                     preferred_auth=preferred,
+                    expected_cert_sha256=self._lan_cert_sha256,
+                    on_cert_fingerprint=self._on_lan_cert_fingerprint,
+                    on_cert_mismatch=self._on_lan_cert_mismatch,
                 )
                 self._preferred_lan_auth = used_auth
                 self._lan_client.preferred_auth = used_auth
@@ -1124,8 +1332,15 @@ def _select_device(owned: list[dict[str, Any]], entry: ConfigEntry) -> dict[str,
 
 
 _FRONTEND_URL_BASE = "/delonghi_coffee_frontend"
-_CARD_VERSION = "1.9.0"
 _CARD_URL = f"{_FRONTEND_URL_BASE}/delonghi-coffee-card.js"
+
+
+async def _async_get_card_version(hass: HomeAssistant) -> str:
+    """Read integration version from manifest.json for Lovelace cache busting."""
+    from homeassistant.loader import async_get_integration
+
+    integration = await async_get_integration(hass, DOMAIN)
+    return str(integration.version)
 
 
 async def _async_ensure_lovelace_resource(hass: HomeAssistant) -> None:
@@ -1139,7 +1354,8 @@ async def _async_ensure_lovelace_resource(hass: HomeAssistant) -> None:
             return
         if hasattr(resources, "loaded") and not resources.loaded:
             await resources.async_load()
-        target_url = f"{_CARD_URL}?v={_CARD_VERSION}"
+        card_version = await _async_get_card_version(hass)
+        target_url = f"{_CARD_URL}?v={card_version}"
         for item in resources.async_items():
             url = item.get("url", "")
             if url == _CARD_URL or url.startswith(f"{_CARD_URL}?"):
@@ -1239,6 +1455,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         model=device_info.get("machineModel") or entry.data.get(CONF_MODEL),
         enable_statistics=enable_stats,
         on_auth_failed=_on_auth_failed,
+        lan_cert_sha256=entry.data.get(CONF_LAN_CERT_SHA256),
+        config_entry=entry,
     )
 
     hass.data.setdefault(DOMAIN, {})
@@ -1280,6 +1498,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
+    return True
+
+
+async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
+    """Set up the De'Longhi Coffee component and register services once."""
     if not hass.services.has_service(DOMAIN, SERVICE_BLE_PAIR):
         async def _service_ble_pair(call: ServiceCall) -> None:
             await _handle_ble_pair(hass, call)
@@ -1322,7 +1545,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         data = hass.data[DOMAIN].pop(entry.entry_id)
         await data["mqtt"].async_stop()
-        if not hass.data.get(DOMAIN):
-            for service_name in (SERVICE_BLE_PAIR, SERVICE_BREW, SERVICE_STOP_BREW):
-                hass.services.async_remove(DOMAIN, service_name)
     return unload_ok

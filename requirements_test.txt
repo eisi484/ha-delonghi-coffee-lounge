@@ -1,0 +1,7 @@
+pytest
+pytest-homeassistant-custom-component==0.13.375
+requests
+cryptography
+awscrt
+bleak
+bleak-retry-connector

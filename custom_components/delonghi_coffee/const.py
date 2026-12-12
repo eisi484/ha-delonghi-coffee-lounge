@@ -38,10 +38,12 @@ CONF_SESSION_SECRET: Final = "session_secret"  # noqa: S105
 CONF_MACHINE_NAME: Final = "machine_name"
 CONF_SERIAL_NUMBER: Final = "serial_number"
 CONF_MODEL: Final = "model"
+CONF_LAN_CERT_SHA256: Final = "lan_cert_sha256"
 
 # Options keys
 CONF_ENABLE_STATISTICS: Final = "enable_statistics"
 CONF_WATER_PULSES_PER_LITER: Final = "water_pulses_per_liter"
+CONF_RESET_LAN_CERT: Final = "reset_lan_cert"
 DEFAULT_ENABLE_STATISTICS: Final = True
 DEFAULT_WATER_PULSES_PER_LITER: Final = 2500
 

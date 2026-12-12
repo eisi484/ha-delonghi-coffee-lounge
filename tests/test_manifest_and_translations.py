@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +34,11 @@ class TestManifestAndTranslations(unittest.TestCase):
         self.assertEqual(hacs["name"], "De'Longhi Coffee Lounge")
         card_js = COMP / "frontend" / "delonghi-coffee-card.js"
         self.assertTrue(card_js.is_file())
-        self.assertIn("delonghi-coffee-card", card_js.read_text(encoding="utf-8"))
+        card_src = card_js.read_text(encoding="utf-8")
+        self.assertIn("delonghi-coffee-card", card_src)
+        match = re.search(r'const\s+CARD_VERSION\s*=\s*"([^"]+)"', card_src)
+        self.assertIsNotNone(match, "CARD_VERSION not found in delonghi-coffee-card.js")
+        self.assertEqual(match.group(1), manifest["version"])
 
     def test_strings_matches_en_and_de_parity(self) -> None:
         strings = json.loads((COMP / "strings.json").read_text(encoding="utf-8"))

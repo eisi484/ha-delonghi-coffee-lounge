@@ -436,3 +436,310 @@ class TestLanProtocol(unittest.TestCase):
 
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             asyncio.run(_scenario())
+
+    def test_persistent_lan2lan_loop_survives_token_getter_errors_with_backoff(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+
+        class _StreamingWS:
+            def __init__(self) -> None:
+                self.queue: asyncio.Queue[_FakeMsg] = asyncio.Queue()
+                self.sent: list[str] = []
+                self.closed = False
+
+            async def send_str(self, data: str) -> None:
+                self.sent.append(data)
+
+            async def receive(self) -> _FakeMsg:
+                return await self.queue.get()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        attempts = 0
+        sleeps: list[float] = []
+        connected_event = asyncio.Event()
+
+        async def _token_getter(_force: bool) -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("transient auth/api failure")
+            if attempts == 2:
+                raise ValueError("another failure")
+            return "jwt-ok"
+
+        orig_sleep = asyncio.sleep
+
+        async def _fake_sleep(delay: float) -> None:
+            sleeps.append(delay)
+            await orig_sleep(0)
+
+        async def _scenario() -> None:
+            ws = _StreamingWS()
+            ws.queue.put_nowait(
+                _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 9}))
+            )
+            session = _FakeSession([ws])  # type: ignore[list-item]
+            client = lan.Lan2LanClient(
+                lambda: session,
+                serial_number="SN1",
+                token_getter=_token_getter,
+                on_status=lambda _s: None,
+            )
+            orig_open = lan._open_and_authenticate_ws
+
+            async def _wrapped_open(*args, **kwargs):
+                res = await orig_open(*args, **kwargs)
+                connected_event.set()
+                return res
+
+            with patch.object(lan, "_open_and_authenticate_ws", side_effect=_wrapped_open), patch.object(
+                lan.asyncio, "sleep", side_effect=_fake_sleep
+            ):
+                client.update_host("192.168.1.50")
+                await asyncio.wait_for(connected_event.wait(), timeout=1.0)
+                await client.async_stop()
+
+            self.assertEqual(attempts, 3)
+            self.assertEqual(sleeps, [client._RECONNECT_INITIAL, client._RECONNECT_INITIAL * 2])
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())
+
+    def test_persistent_lan2lan_false_response_matcher_raises_uncertain_outcome(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+
+        class _StreamingWS:
+            def __init__(self) -> None:
+                self.queue: asyncio.Queue[_FakeMsg] = asyncio.Queue()
+                self.sent: list[str] = []
+                self.closed = False
+
+            async def send_str(self, data: str) -> None:
+                self.sent.append(data)
+
+            async def receive(self) -> _FakeMsg:
+                return await self.queue.get()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        async def _scenario() -> None:
+            ws = _StreamingWS()
+            ws.queue.put_nowait(
+                _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 4}))
+            )
+            session = _FakeSession([ws])  # type: ignore[list-item]
+
+            async def _token(_force: bool) -> str:
+                return "jwt"
+
+            client = lan.Lan2LanClient(
+                lambda: session,
+                serial_number="SN1",
+                token_getter=_token,
+                on_status=lambda _s: None,
+            )
+            client.update_host("192.168.1.50")
+            for _ in range(20):
+                if client.is_connected:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(client.is_connected)
+
+            async def _push_false_match() -> None:
+                while len(ws.sent) < 2:
+                    await asyncio.sleep(0.005)
+                ws.queue.put_nowait(
+                    _FakeMsg(
+                        _FakeWSMsgType.TEXT,
+                        json.dumps({"Message": "MachineUIResponse", "RequestId": "req-mismatch", "Response": "OK"}),
+                    )
+                )
+
+            pusher = asyncio.create_task(_push_false_match())
+            with self.assertRaises(lan.LanUncertainOutcomeError):
+                await client.async_send_command(
+                    request_id="req-mismatch",
+                    frame_builder=lambda cid: lan.build_machine_ui_frame(
+                        turn_on_off=2, request_id="req-mismatch", connection_id=cid
+                    ),
+                    response_matcher=lambda _r: False,
+                )
+            await pusher
+            await client.async_stop()
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())
+
+    def test_persistent_lan2lan_wait_connected_avoids_duplicate_connect(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+
+        class _StreamingWS:
+            def __init__(self) -> None:
+                self.queue: asyncio.Queue[_FakeMsg] = asyncio.Queue()
+                self.sent: list[str] = []
+                self.closed = False
+
+            async def send_str(self, data: str) -> None:
+                self.sent.append(data)
+
+            async def receive(self) -> _FakeMsg:
+                return await self.queue.get()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        async def _scenario() -> None:
+            ws = _StreamingWS()
+            ws.queue.put_nowait(
+                _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 11}))
+            )
+            session = _FakeSession([ws])  # type: ignore[list-item]
+
+            async def _slow_token(_force: bool) -> str:
+                await asyncio.sleep(0.03)
+                return "jwt"
+
+            client = lan.Lan2LanClient(
+                lambda: session,
+                serial_number="SN1",
+                token_getter=_slow_token,
+                on_status=lambda _s: None,
+            )
+            self.assertFalse(await client.async_wait_connected(timeout=0.05))
+
+            client.update_host("192.168.1.50")
+            self.assertFalse(client.is_connected)
+            self.assertTrue(await client.async_wait_connected(timeout=1.0))
+            self.assertTrue(client.is_connected)
+            await client.async_stop()
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())
+
+    def test_persistent_lan2lan_wait_connected_returns_false_immediately_during_backoff(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+        backoff_entered = asyncio.Event()
+        release_backoff = asyncio.Event()
+
+        async def _fake_sleep(_delay: float) -> None:
+            backoff_entered.set()
+            await release_backoff.wait()
+
+        async def _failing_token(_force: bool) -> str:
+            raise RuntimeError("transient token error")
+
+        async def _scenario() -> None:
+            client = lan.Lan2LanClient(
+                lambda: _FakeSession([]),
+                serial_number="SN1",
+                token_getter=_failing_token,
+                on_status=lambda _s: None,
+            )
+            client.update_host("192.168.1.50")
+            await backoff_entered.wait()
+
+            # During backoff sleep, async_wait_connected must return False immediately without waiting
+            start = asyncio.get_running_loop().time()
+            self.assertFalse(await client.async_wait_connected(timeout=3.0))
+            elapsed = asyncio.get_running_loop().time() - start
+            self.assertLess(elapsed, 0.2)
+
+            release_backoff.set()
+            await client.async_stop()
+
+        with (
+            patch.dict(sys.modules, {"aiohttp": fake_aiohttp}),
+            patch.object(lan.asyncio, "sleep", side_effect=_fake_sleep),
+        ):
+            asyncio.run(_scenario())
+
+    def test_tofu_cert_pinning_saves_on_first_auth_and_blocks_mismatch_before_sending_jwt(self) -> None:
+        import hashlib
+
+        cert_a = b"fake-der-certificate-A"
+        cert_b = b"fake-der-certificate-B"
+        fp_a = hashlib.sha256(cert_a).hexdigest()
+
+        class _FakeSSLObj:
+            def __init__(self, der: bytes) -> None:
+                self._der = der
+
+            def getpeercert(self, binary_form: bool = False):
+                return self._der if binary_form else {}
+
+        class _CertWS(_FakeWS):
+            def __init__(self, messages, der: bytes) -> None:
+                super().__init__(messages)
+                self._ssl = _FakeSSLObj(der)
+
+            def get_extra_info(self, name: str):
+                if name == "ssl_object":
+                    return self._ssl
+                return None
+
+        fake_aiohttp = _fake_aiohttp_module()
+
+        async def _scenario() -> None:
+            # 1) First connect without pinned fingerprint -> records fp_a after auth succeeds
+            ws1 = _CertWS(
+                [
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 1})),
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "MachineUIResponse", "RequestId": "r1", "Response": "OK"})),
+                ],
+                cert_a,
+            )
+            recorded: list[str] = []
+            await lan.async_send_lan_machine_ui(
+                _FakeSession([ws1]),
+                host="192.168.1.50",
+                serial_number="SN1",
+                jwt="secret-jwt",
+                turn_on_off=2,
+                request_id="r1",
+                on_cert_fingerprint=recorded.append,
+            )
+            self.assertEqual(recorded, [fp_a])
+            self.assertEqual(len(ws1.sent), 2)
+
+            # 2) Matching pinned fingerprint -> succeeds
+            ws2 = _CertWS(
+                [
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 2})),
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "MachineUIResponse", "RequestId": "r2", "Response": "OK"})),
+                ],
+                cert_a,
+            )
+            await lan.async_send_lan_machine_ui(
+                _FakeSession([ws2]),
+                host="192.168.1.50",
+                serial_number="SN1",
+                jwt="secret-jwt",
+                turn_on_off=1,
+                request_id="r2",
+                expected_cert_sha256=fp_a,
+            )
+            self.assertEqual(len(ws2.sent), 2)
+
+            # 3) Mismatched cert -> closes WS, sends NOTHING (no JWT leak), raises LanCertMismatchError
+            ws3 = _CertWS([], cert_b)
+            mismatches: list[str | None] = []
+            with self.assertRaises(lan.LanCertMismatchError):
+                await lan.async_send_lan_machine_ui(
+                    _FakeSession([ws3]),
+                    host="192.168.1.50",
+                    serial_number="SN1",
+                    jwt="secret-jwt",
+                    turn_on_off=2,
+                    request_id="r3",
+                    expected_cert_sha256=fp_a,
+                    on_cert_mismatch=mismatches.append,
+                )
+            self.assertEqual(ws3.sent, [])
+            self.assertTrue(ws3.closed)
+            self.assertEqual(len(mismatches), 1)
+            self.assertEqual(mismatches[0], hashlib.sha256(cert_b).hexdigest())
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())

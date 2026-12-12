@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import hashlib
 import inspect
 import ipaddress
 import json
@@ -67,6 +68,15 @@ class LanConnectionError(LanError):
 
 class LanAuthRejectedError(LanConnectionError):
     """Raised when the machine rejects the AUTH/auth handshake."""
+
+
+class LanCertMismatchError(LanConnectionError):
+    """Raised before sending auth when the peer TLS certificate fingerprint mismatches."""
+
+    def __init__(self, message: str, *, expected: str | None = None, actual: str | None = None) -> None:
+        super().__init__(message)
+        self.expected = expected
+        self.actual = actual
 
 
 class LanCommandRejectedError(LanError):
@@ -366,6 +376,23 @@ def _configure_lan_keepalive(ws: Any) -> None:
         _LOGGER.debug("Could not enable TCP keepalive on LAN socket: %s", err)
 
 
+def _extract_peer_cert_sha256(ws: Any) -> str | None:
+    """Return lowercase SHA-256 hex digest of the peer TLS leaf certificate, if available."""
+    get_extra = getattr(ws, "get_extra_info", None)
+    if not callable(get_extra):
+        return None
+    ssl_obj = get_extra("ssl_object")
+    if ssl_obj is None or not hasattr(ssl_obj, "getpeercert"):
+        return None
+    try:
+        der = ssl_obj.getpeercert(binary_form=True)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(der, (bytes, bytearray)) or not der:
+        return None
+    return hashlib.sha256(bytes(der)).hexdigest()
+
+
 async def _open_and_authenticate_ws(
     session: Any,
     *,
@@ -373,14 +400,17 @@ async def _open_and_authenticate_ws(
     serial_number: str,
     jwt: str,
     preferred_auth: str | None = None,
+    expected_cert_sha256: str | None = None,
+    on_cert_mismatch: Callable[[str | None], Any] | None = None,
     timeout: float = 8.0,
-) -> tuple[Any, int, str]:
-    """Open `wss://<host>:443/ws/lan2lan` (`heartbeat=None`) and complete `auth`/`AUTH`."""
+) -> tuple[Any, int, str, str | None]:
+    """Open `wss://<host>:443/ws/lan2lan` (`heartbeat=None`), verify TOFU cert, and auth."""
     import aiohttp
 
     url = build_lan_ws_url(host)
     ssl_ctx = await _get_ssl_context()
     last_auth_err: LanAuthRejectedError | None = None
+    expected_clean = expected_cert_sha256.strip().casefold() if expected_cert_sha256 else None
 
     for auth_msg in _auth_order(preferred_auth):
         ws = None
@@ -396,6 +426,16 @@ async def _open_and_authenticate_ws(
                 timeout=timeout,
             )
             _configure_lan_keepalive(ws)
+            observed_sha256 = _extract_peer_cert_sha256(ws)
+            if expected_clean is not None and observed_sha256 != expected_clean:
+                if on_cert_mismatch is not None:
+                    await _dispatch_status_callback(on_cert_mismatch, observed_sha256)
+                raise LanCertMismatchError(
+                    "LAN TLS certificate fingerprint mismatch; refusing to send session token.",
+                    expected=expected_clean,
+                    actual=observed_sha256,
+                )
+
             await ws.send_str(build_auth_frame(serial_number=serial_number, jwt=jwt, message=auth_msg))
             auth_raw = await asyncio.wait_for(ws.receive(), timeout=timeout)
             if auth_raw.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
@@ -403,7 +443,7 @@ async def _open_and_authenticate_ws(
             auth_payload = parse_lan_message(auth_raw.data)
             conn_id = parse_auth_response(auth_payload)
             close_ws = False
-            return ws, conn_id, auth_msg
+            return ws, conn_id, auth_msg, observed_sha256
         except LanAuthRejectedError as err:
             last_auth_err = err
             continue
@@ -433,6 +473,9 @@ async def async_send_lan_command(
     on_status: Callable[[dict[str, Any]], Any] | None = None,
     action_label: str = "command",
     preferred_auth: str | None = None,
+    expected_cert_sha256: str | None = None,
+    on_cert_fingerprint: Callable[[str], Any] | None = None,
+    on_cert_mismatch: Callable[[str | None], Any] | None = None,
     timeout: float = 8.0,
 ) -> str:
     """Authenticate over `/ws/lan2lan`, send one command frame, and await reply.
@@ -443,14 +486,18 @@ async def async_send_lan_command(
     """
     import aiohttp
 
-    ws, conn_id, auth_msg = await _open_and_authenticate_ws(
+    ws, conn_id, auth_msg, observed_sha256 = await _open_and_authenticate_ws(
         session,
         host=host,
         serial_number=serial_number,
         jwt=jwt,
         preferred_auth=preferred_auth,
+        expected_cert_sha256=expected_cert_sha256,
+        on_cert_mismatch=on_cert_mismatch,
         timeout=timeout,
     )
+    if not expected_cert_sha256 and observed_sha256 and on_cert_fingerprint is not None:
+        await _dispatch_status_callback(on_cert_fingerprint, observed_sha256)
     try:
         cmd_frame = frame_builder(conn_id)
         await ws.send_str(cmd_frame)
@@ -509,18 +556,26 @@ class Lan2LanClient:
         token_getter: Callable[[bool], Awaitable[str]],
         on_status: Callable[[dict[str, Any]], Any],
         preferred_auth: str | None = None,
+        expected_cert_sha256: str | None = None,
+        on_cert_fingerprint: Callable[[str], Any] | None = None,
+        on_cert_mismatch: Callable[[str | None], Any] | None = None,
     ) -> None:
         self._session_getter = session_getter
         self._serial_number = serial_number
         self._token_getter = token_getter
         self._on_status = on_status
         self.preferred_auth = preferred_auth
+        self._expected_cert_sha256 = expected_cert_sha256
+        self._on_cert_fingerprint = on_cert_fingerprint
+        self._on_cert_mismatch = on_cert_mismatch
 
         self._host: str | None = None
         self._stopped = False
         self._ws: Any = None
         self._conn_id: int | None = None
         self._task: asyncio.Task[None] | None = None
+        self._connecting = False
+        self._connected_event = asyncio.Event()
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     @property
@@ -537,6 +592,10 @@ class Lan2LanClient:
             if not fut.done():
                 fut.set_exception(LanUncertainOutcomeError(reason))
 
+    def update_cert_sha256(self, cert_sha256: str | None) -> None:
+        """Update or clear the expected pinned peer TLS certificate SHA-256."""
+        self._expected_cert_sha256 = cert_sha256
+
     def update_host(self, host: str | None) -> None:
         """Start or retarget the persistent LAN2LAN listener when LanIpAddress changes."""
         if self._stopped or not self._serial_number:
@@ -552,15 +611,31 @@ class Lan2LanClient:
             return
 
         self._host = clean_host
+        self._connecting = True
+        self._connected_event.clear()
         if self._task is not None and not self._task.done():
             self._task.cancel()
         self._task = asyncio.create_task(self._run_loop())
 
+    async def async_wait_connected(self, timeout: float = 3.0) -> bool:
+        """Wait briefly for an in-flight persistent connection attempt to finish auth."""
+        if self.is_connected:
+            return True
+        if self._stopped or self._task is None or self._task.done() or not self._connecting:
+            return False
+        try:
+            await asyncio.wait_for(self._connected_event.wait(), timeout=timeout)
+        except TimeoutError:
+            return False
+        return self.is_connected
+
     async def async_stop(self) -> None:
         """Stop the persistent listener and close any active WebSocket."""
         self._stopped = True
+        self._connecting = False
         task, self._task = self._task, None
         ws, self._ws, self._conn_id = self._ws, None, None
+        self._connected_event.clear()
         self._fail_pending("LAN connection stopped after sending command; check appliance before retrying.")
         if ws is not None:
             try:
@@ -609,7 +684,18 @@ class Lan2LanClient:
                 raise LanUncertainOutcomeError(
                     f"LAN {action_label} sent, but response timed out; check appliance before retrying."
                 ) from None
-            response_matcher(reply)
+            try:
+                matched = response_matcher(reply)
+            except LanUncertainOutcomeError:
+                raise
+            except LanProtocolError as err:
+                raise LanUncertainOutcomeError(
+                    sanitize_text(f"LAN {action_label} reply failed validation: {err}")
+                ) from None
+            if not matched:
+                raise LanUncertainOutcomeError(
+                    f"LAN {action_label} received mismatched reply; check appliance before retrying."
+                )
             return True
         finally:
             self._pending.pop(request_id, None)
@@ -622,28 +708,42 @@ class Lan2LanClient:
             ws = None
             try:
                 session = self._session_getter()
-                jwt = await self._token_getter(False)
+                self._connecting = True
                 try:
-                    ws, conn_id, auth_msg = await _open_and_authenticate_ws(
-                        session,
-                        host=self._host,
-                        serial_number=self._serial_number,
-                        jwt=jwt,
-                        preferred_auth=self.preferred_auth,
-                    )
-                except LanAuthRejectedError:
-                    fresh_jwt = await self._token_getter(True)
-                    ws, conn_id, auth_msg = await _open_and_authenticate_ws(
-                        session,
-                        host=self._host,
-                        serial_number=self._serial_number,
-                        jwt=fresh_jwt,
-                        preferred_auth=self.preferred_auth,
-                    )
+                    jwt = await self._token_getter(False)
+                    try:
+                        ws, conn_id, auth_msg, observed_sha256 = await _open_and_authenticate_ws(
+                            session,
+                            host=self._host,
+                            serial_number=self._serial_number,
+                            jwt=jwt,
+                            preferred_auth=self.preferred_auth,
+                            expected_cert_sha256=self._expected_cert_sha256,
+                            on_cert_mismatch=self._on_cert_mismatch,
+                        )
+                    except LanAuthRejectedError:
+                        fresh_jwt = await self._token_getter(True)
+                        ws, conn_id, auth_msg, observed_sha256 = await _open_and_authenticate_ws(
+                            session,
+                            host=self._host,
+                            serial_number=self._serial_number,
+                            jwt=fresh_jwt,
+                            preferred_auth=self.preferred_auth,
+                            expected_cert_sha256=self._expected_cert_sha256,
+                            on_cert_mismatch=self._on_cert_mismatch,
+                        )
+                finally:
+                    self._connecting = False
+
+                if not self._expected_cert_sha256 and observed_sha256:
+                    self._expected_cert_sha256 = observed_sha256
+                    if self._on_cert_fingerprint is not None:
+                        await _dispatch_status_callback(self._on_cert_fingerprint, observed_sha256)
 
                 self.preferred_auth = auth_msg
                 self._ws = ws
                 self._conn_id = conn_id
+                self._connected_event.set()
                 backoff = self._RECONNECT_INITIAL
                 _LOGGER.debug("Persistent LAN2LAN connected (ConnectionId=%d)", conn_id)
 
@@ -671,11 +771,16 @@ class Lan2LanClient:
                             fut.set_result(reply)
             except asyncio.CancelledError:
                 raise
-            except (LanAuthRejectedError, LanConnectionError, LanProtocolError, aiohttp.ClientError, OSError) as err:
-                _LOGGER.debug("Persistent LAN2LAN disconnected (%s); retrying in %.0fs", err, backoff)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug(
+                    "Persistent LAN2LAN disconnected (%s); retrying in %.0fs",
+                    sanitize_text(err),
+                    backoff,
+                )
             finally:
                 self._ws = None
                 self._conn_id = None
+                self._connected_event.clear()
                 self._fail_pending(
                     "LAN connection closed after sending command; check appliance before retrying."
                 )
@@ -700,6 +805,9 @@ async def async_send_lan_machine_ui(
     request_id: str,
     on_status: Callable[[dict[str, Any]], Any] | None = None,
     preferred_auth: str | None = None,
+    expected_cert_sha256: str | None = None,
+    on_cert_fingerprint: Callable[[str], Any] | None = None,
+    on_cert_mismatch: Callable[[str | None], Any] | None = None,
     timeout: float = 8.0,
 ) -> str:
     """Authenticate over `/ws/lan2lan`, send one MachineUI frame, await OK reply."""
@@ -721,6 +829,9 @@ async def async_send_lan_machine_ui(
         on_status=on_status,
         action_label="power command",
         preferred_auth=preferred_auth,
+        expected_cert_sha256=expected_cert_sha256,
+        on_cert_fingerprint=on_cert_fingerprint,
+        on_cert_mismatch=on_cert_mismatch,
         timeout=timeout,
     )
 
@@ -742,6 +853,9 @@ async def async_send_lan_beverage_request(
     beverage_parameters: dict[str, int] | None = None,
     on_status: Callable[[dict[str, Any]], Any] | None = None,
     preferred_auth: str | None = None,
+    expected_cert_sha256: str | None = None,
+    on_cert_fingerprint: Callable[[str], Any] | None = None,
+    on_cert_mismatch: Callable[[str | None], Any] | None = None,
     timeout: float = 8.0,
 ) -> str:
     """Authenticate over `/ws/lan2lan`, send one BeverageRequest, await OK reply."""
@@ -769,5 +883,8 @@ async def async_send_lan_beverage_request(
         on_status=on_status,
         action_label="beverage command",
         preferred_auth=preferred_auth,
+        expected_cert_sha256=expected_cert_sha256,
+        on_cert_fingerprint=on_cert_fingerprint,
+        on_cert_mismatch=on_cert_mismatch,
         timeout=timeout,
     )

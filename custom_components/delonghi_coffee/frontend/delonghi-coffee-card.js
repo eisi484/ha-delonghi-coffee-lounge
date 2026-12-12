@@ -1,4 +1,4 @@
-const CARD_VERSION = "1.9.0";
+const CARD_VERSION = "2.0.0";
 const CARD_TAG = "delonghi-coffee-card";
 
 // ── Alarm entity matching ────────────────────────────────────────────────────
