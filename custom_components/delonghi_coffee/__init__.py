@@ -740,6 +740,8 @@ class DeLonghiMqttClient:
             return False
 
         self._lan_client.update_host(lan_ip)
+        if not self._lan_client.is_connected:
+            await self._lan_client.async_wait_connected(timeout=3.0)
         if await self._lan_client.async_send_command(
             request_id=request_id,
             frame_builder=frame_builder,

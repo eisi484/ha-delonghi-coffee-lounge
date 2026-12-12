@@ -521,6 +521,7 @@ class Lan2LanClient:
         self._ws: Any = None
         self._conn_id: int | None = None
         self._task: asyncio.Task[None] | None = None
+        self._connected_event = asyncio.Event()
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     @property
@@ -552,15 +553,29 @@ class Lan2LanClient:
             return
 
         self._host = clean_host
+        self._connected_event.clear()
         if self._task is not None and not self._task.done():
             self._task.cancel()
         self._task = asyncio.create_task(self._run_loop())
+
+    async def async_wait_connected(self, timeout: float = 3.0) -> bool:
+        """Wait briefly for an in-flight persistent connection attempt to finish auth."""
+        if self.is_connected:
+            return True
+        if self._stopped or self._task is None or self._task.done():
+            return False
+        try:
+            await asyncio.wait_for(self._connected_event.wait(), timeout=timeout)
+        except TimeoutError:
+            return False
+        return self.is_connected
 
     async def async_stop(self) -> None:
         """Stop the persistent listener and close any active WebSocket."""
         self._stopped = True
         task, self._task = self._task, None
         ws, self._ws, self._conn_id = self._ws, None, None
+        self._connected_event.clear()
         self._fail_pending("LAN connection stopped after sending command; check appliance before retrying.")
         if ws is not None:
             try:
@@ -655,6 +670,7 @@ class Lan2LanClient:
                 self.preferred_auth = auth_msg
                 self._ws = ws
                 self._conn_id = conn_id
+                self._connected_event.set()
                 backoff = self._RECONNECT_INITIAL
                 _LOGGER.debug("Persistent LAN2LAN connected (ConnectionId=%d)", conn_id)
 
@@ -691,6 +707,7 @@ class Lan2LanClient:
             finally:
                 self._ws = None
                 self._conn_id = None
+                self._connected_event.clear()
                 self._fail_pending(
                     "LAN connection closed after sending command; check appliance before retrying."
                 )

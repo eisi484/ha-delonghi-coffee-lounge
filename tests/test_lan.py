@@ -571,3 +571,49 @@ class TestLanProtocol(unittest.TestCase):
 
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             asyncio.run(_scenario())
+
+    def test_persistent_lan2lan_wait_connected_avoids_duplicate_connect(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+
+        class _StreamingWS:
+            def __init__(self) -> None:
+                self.queue: asyncio.Queue[_FakeMsg] = asyncio.Queue()
+                self.sent: list[str] = []
+                self.closed = False
+
+            async def send_str(self, data: str) -> None:
+                self.sent.append(data)
+
+            async def receive(self) -> _FakeMsg:
+                return await self.queue.get()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        async def _scenario() -> None:
+            ws = _StreamingWS()
+            ws.queue.put_nowait(
+                _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 11}))
+            )
+            session = _FakeSession([ws])  # type: ignore[list-item]
+
+            async def _slow_token(_force: bool) -> str:
+                await asyncio.sleep(0.03)
+                return "jwt"
+
+            client = lan.Lan2LanClient(
+                lambda: session,
+                serial_number="SN1",
+                token_getter=_slow_token,
+                on_status=lambda _s: None,
+            )
+            self.assertFalse(await client.async_wait_connected(timeout=0.05))
+
+            client.update_host("192.168.1.50")
+            self.assertFalse(client.is_connected)
+            self.assertTrue(await client.async_wait_connected(timeout=1.0))
+            self.assertTrue(client.is_connected)
+            await client.async_stop()
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())
