@@ -159,6 +159,7 @@ class DeLonghiMqttClient:
 
         self._client: Any = None
         self._crt_resources: tuple[Any, Any, Any, Any] | None = None
+        self._crt_lock = threading.Lock()
         self._client_id = f"{MQTT_CLIENT_ID_PREFIX}{uuid.uuid4()}"
         self._stopped = False
         self._connect_lock = threading.Lock()
@@ -227,13 +228,16 @@ class DeLonghiMqttClient:
         )
 
     def _ensure_crt_resources(self, io_mod: Any) -> tuple[Any, Any, Any, Any]:
-        if self._crt_resources is None:
-            event_loop_group = io_mod.EventLoopGroup(1)
-            host_resolver = io_mod.DefaultHostResolver(event_loop_group)
-            client_bootstrap = io_mod.ClientBootstrap(event_loop_group, host_resolver)
-            tls_ctx = io_mod.ClientTlsContext(io_mod.TlsContextOptions())
-            self._crt_resources = (event_loop_group, host_resolver, client_bootstrap, tls_ctx)
-        return self._crt_resources
+        with self._crt_lock:
+            if self._stopped:
+                raise RuntimeError("De'Longhi MQTT client stopped")
+            if self._crt_resources is None:
+                event_loop_group = io_mod.EventLoopGroup(1)
+                host_resolver = io_mod.DefaultHostResolver(event_loop_group)
+                client_bootstrap = io_mod.ClientBootstrap(event_loop_group, host_resolver)
+                tls_ctx = io_mod.ClientTlsContext(io_mod.TlsContextOptions())
+                self._crt_resources = (event_loop_group, host_resolver, client_bootstrap, tls_ctx)
+            return self._crt_resources
 
     async def async_start(self) -> None:
         """Connect initially in the executor and schedule retries on failure."""
@@ -273,7 +277,8 @@ class DeLonghiMqttClient:
                     client.stop()
                 except Exception:  # noqa: BLE001
                     _LOGGER.debug("Error stopping awscrt MQTT client", exc_info=True)
-            self._crt_resources = None
+            with self._crt_lock:
+                self._crt_resources = None
 
     def _notify_auth_failed(self) -> None:
         self._stopped = True
@@ -540,7 +545,12 @@ class DeLonghiMqttClient:
             _LOGGER.debug("De'Longhi optional shadows skipped: token unavailable", exc_info=True)
             return
 
-        _, _, client_bootstrap, tls_ctx = self._ensure_crt_resources(io)
+        if self._stopped:
+            return
+        try:
+            _, _, client_bootstrap, tls_ctx = self._ensure_crt_resources(io)
+        except RuntimeError:
+            return
         connected_future: Future[bool] = Future()
         done_event = threading.Event()
         pending_lock = threading.Lock()
