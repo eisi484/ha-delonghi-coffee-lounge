@@ -116,9 +116,15 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 def _deep_merge(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
-    """Recursively merge `update` into `base`, returning new dicts without mutating inputs."""
+    """Recursively merge `update` into `base`, returning new dicts without mutating inputs.
+
+    Follows AWS IoT Shadow semantics: a `None` value in `update` deletes the key.
+    """
     merged: dict[str, Any] = dict(base) if isinstance(base, dict) else {}
     for key, value in update.items():
+        if value is None:
+            merged.pop(key, None)
+            continue
         existing = merged.get(key)
         if isinstance(existing, dict) and isinstance(value, dict):
             merged[key] = _deep_merge(existing, value)

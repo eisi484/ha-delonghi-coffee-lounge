@@ -77,6 +77,24 @@ class TestDeepMerge(unittest.TestCase):
         self.assertEqual(merged["flags"], [9])
         self.assertEqual(base["alarms"]["Active"], ["TankLevel", "Waste"])
 
+    def test_none_values_remove_keys(self) -> None:
+        base = {
+            "LanIpAddress": "192.168.1.50",
+            "Editable": {"UserConf": {"Sounds": True, "Temp": 2}},
+        }
+        update = {
+            "LanIpAddress": None,
+            "NonExistent": None,
+            "Editable": {"UserConf": {"Sounds": None}},
+        }
+
+        merged = _deep_merge(base, update)
+
+        self.assertEqual(merged, {"Editable": {"UserConf": {"Temp": 2}}})
+        # Base must not be mutated
+        self.assertEqual(base["LanIpAddress"], "192.168.1.50")
+        self.assertTrue(base["Editable"]["UserConf"]["Sounds"])
+
 
 if __name__ == "__main__":
     unittest.main()
