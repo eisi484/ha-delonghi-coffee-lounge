@@ -130,6 +130,9 @@ def _deep_merge(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
 class DeLonghiMqttClient:
     """Persistent awscrt MQTT5 client with shared CRT resources and backoff."""
 
+    _AUTO_RECONNECT_MAX_FAILURES = 3
+    _LONG_DISCONNECT_SECONDS = 300.0
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -171,6 +174,9 @@ class DeLonghiMqttClient:
         self._reconnect_delay = MQTT_RECONNECT_INITIAL_SECONDS
         self._reconnect_scheduled = False
         self._connected_at: float = 0.0
+        self._disconnected_at: float = 0.0
+        self._auto_reconnect_failures: int = 0
+        self._long_disconnect_warned = False
         self._force_refresh_next = False
         self._command_lock = asyncio.Lock()
         self._preferred_lan_auth: str | None = None
@@ -348,6 +354,9 @@ class DeLonghiMqttClient:
             def on_success(_data: Any) -> None:
                 self.connected = True
                 self._connected_at = time.monotonic()
+                self._disconnected_at = 0.0
+                self._auto_reconnect_failures = 0
+                self._long_disconnect_warned = False
                 self._reconnect_delay = MQTT_RECONNECT_INITIAL_SECONDS
                 self._force_refresh_next = False
                 if not connected_future.done():
@@ -366,19 +375,44 @@ class DeLonghiMqttClient:
                     return
                 if self._stopped or client is not self._client:
                     return
-                if _is_auth_failure(data) or _token_needs_rotation():
-                    _LOGGER.debug(
-                        "De'Longhi MQTT auto-reconnect rejected/expired for %s; refreshing JWT and rebuilding client",
-                        mask_serial(self.machine_name),
-                    )
+                self._auto_reconnect_failures += 1
+                if self._disconnected_at == 0.0:
+                    self._disconnected_at = time.monotonic()
+                disconnect_elapsed = time.monotonic() - self._disconnected_at
+                long_disconnect = disconnect_elapsed > self._LONG_DISCONNECT_SECONDS
+                if (
+                    _is_auth_failure(data)
+                    or _token_needs_rotation()
+                    or self._auto_reconnect_failures >= self._AUTO_RECONNECT_MAX_FAILURES
+                    or long_disconnect
+                ):
+                    if long_disconnect and not self._long_disconnect_warned:
+                        self._long_disconnect_warned = True
+                        _LOGGER.warning(
+                            "De'Longhi MQTT disconnected for >5 minutes for %s; refreshing JWT and rebuilding client",
+                            mask_serial(self.machine_name),
+                        )
+                    else:
+                        _LOGGER.debug(
+                            "De'Longhi MQTT auto-reconnect rejected/expired or failed (%d failures, %.0fs disconnected) for %s; refreshing JWT and rebuilding client",
+                            self._auto_reconnect_failures,
+                            disconnect_elapsed,
+                            mask_serial(self.machine_name),
+                        )
                     self._force_refresh_next = True
                     self.hass.loop.call_soon_threadsafe(self._schedule_reconnect_on_loop, 1)
                 else:
-                    _LOGGER.debug("De'Longhi MQTT auto-reconnect attempt failed: %s", data)
+                    _LOGGER.debug(
+                        "De'Longhi MQTT auto-reconnect attempt %d failed: %s",
+                        self._auto_reconnect_failures,
+                        data,
+                    )
 
             def on_disconnection(data: Any) -> None:
                 session_age = time.monotonic() - self._connected_at if self._connected_at else 0.0
                 self.connected = False
+                if self._disconnected_at == 0.0:
+                    self._disconnected_at = time.monotonic()
                 self._dispatch_update()
                 if self._stopped or client is not self._client:
                     return

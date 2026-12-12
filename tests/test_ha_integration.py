@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 try:
@@ -21,6 +22,7 @@ except ImportError:
 
 if HAS_HA_TEST_DEPS:
     from custom_components.delonghi_coffee import (
+        DeLonghiMqttClient,
         SERVICE_BLE_PAIR,
         SERVICE_BREW,
         SERVICE_STOP_BREW,
@@ -246,3 +248,106 @@ if HAS_HA_TEST_DEPS:
                     {"recipe": "Espresso"},
                     blocking=True,
                 )
+
+    async def test_mqtt_auto_reconnect_failures_and_long_disconnect_trigger_refresh_and_reauth(
+        hass: HomeAssistant, caplog
+    ) -> None:
+        """Test 3 auto-reconnect failures or >5min disconnect rebuild client and trigger reauth."""
+        mock_api = _make_mock_api()
+        mock_api.get_fresh_token.return_value = "jwt_123"
+        auth_failed = MagicMock()
+
+        client = DeLonghiMqttClient(
+            hass,
+            mock_api,
+            "ECAM47080_001",
+            enable_statistics=False,
+            on_auth_failed=auth_failed,
+        )
+        client.drink_visibility_supported = False
+
+        captured: dict[str, object] = {}
+
+        class FakeMqtt5Client:
+            def __init__(self, options) -> None:
+                captured["options"] = options
+
+            def start(self) -> None:
+                captured["options"].on_lifecycle_event_connection_success_fn(None)
+
+            def stop(self) -> None:
+                return None
+
+            def subscribe(self, _pkt):
+                fut = MagicMock()
+                fut.result.return_value = None
+                return fut
+
+            def publish(self, _pkt) -> None:
+                return None
+
+        fake_mqtt5 = SimpleNamespace(
+            Client=FakeMqtt5Client,
+            ClientOptions=lambda **kwargs: SimpleNamespace(**kwargs),
+            ConnectPacket=lambda **kwargs: SimpleNamespace(**kwargs),
+            ClientSessionBehaviorType=SimpleNamespace(REJOIN_POST_SUCCESS="REJOIN_POST_SUCCESS"),
+            SubscribePacket=lambda **kwargs: SimpleNamespace(**kwargs),
+            Subscription=lambda **kwargs: SimpleNamespace(**kwargs),
+            PublishPacket=lambda **kwargs: SimpleNamespace(**kwargs),
+            QoS=SimpleNamespace(AT_LEAST_ONCE=1),
+        )
+        fake_io = SimpleNamespace(
+            EventLoopGroup=lambda _n: MagicMock(),
+            DefaultHostResolver=lambda _elg: MagicMock(),
+            ClientBootstrap=lambda _elg, _hr: MagicMock(),
+            ClientTlsContext=lambda _opts: MagicMock(),
+            TlsContextOptions=lambda: MagicMock(),
+        )
+
+        with (
+            patch("awscrt.io", fake_io),
+            patch("awscrt.mqtt5", fake_mqtt5),
+            patch.object(client, "_schedule_reconnect_on_loop") as mock_sched,
+        ):
+            await hass.async_add_executor_job(client._connect_blocking)
+            opts = captured["options"]
+
+            # 1) Two non-CONNACK failures (e.g. WS 401) should not rebuild yet
+            err_data = SimpleNamespace(exception=RuntimeError("WS upgrade 401"))
+            opts.on_lifecycle_event_connection_failure_fn(err_data)
+            opts.on_lifecycle_event_connection_failure_fn(err_data)
+            await hass.async_block_till_done()
+            assert mock_sched.call_count == 0
+            assert client._force_refresh_next is False
+
+            # 2) Third failure triggers _force_refresh_next + client rebuild
+            opts.on_lifecycle_event_connection_failure_fn(err_data)
+            await hass.async_block_till_done()
+            assert client._force_refresh_next is True
+            mock_sched.assert_called_once_with(1)
+
+            # 3) Reconnect with DeLonghiAuthError triggers reauth callback
+            mock_api.get_fresh_token.side_effect = DeLonghiAuthError("session expired")
+            await client._async_reconnect()
+            await hass.async_block_till_done()
+            auth_failed.assert_called_once()
+
+            # Reset state for >5 min disconnect warning test
+            client._stopped = False
+            mock_sched.reset_mock()
+            opts.on_lifecycle_event_connection_success_fn(None)
+            assert client._long_disconnect_warned is False
+            assert client._auto_reconnect_failures == 0
+
+            with patch(
+                "custom_components.delonghi_coffee.time.monotonic",
+                side_effect=[1000.0, 1000.0, 1301.0],
+            ):
+                opts.on_lifecycle_event_disconnection_fn(SimpleNamespace(exception=None, disconnect_packet=None))
+                opts.on_lifecycle_event_connection_failure_fn(err_data)
+                await hass.async_block_till_done()
+
+            assert client._long_disconnect_warned is True
+            assert client._force_refresh_next is True
+            mock_sched.assert_called_once_with(1)
+            assert "disconnected for >5 minutes" in caplog.text
