@@ -205,6 +205,7 @@ class DeLonghiMqttClient:
         """Persist a newly observed TOFU LAN TLS certificate SHA-256."""
         self._lan_cert_sha256 = fingerprint
         self._cert_mismatch_warned = False
+        self._lan_client.update_cert_sha256(fingerprint)
         if self._config_entry is None:
             return
         current = self.hass.config_entries.async_get_entry(self._config_entry.entry_id)
