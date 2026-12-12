@@ -436,3 +436,72 @@ class TestLanProtocol(unittest.TestCase):
 
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             asyncio.run(_scenario())
+
+    def test_persistent_lan2lan_loop_survives_token_getter_errors_with_backoff(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+
+        class _StreamingWS:
+            def __init__(self) -> None:
+                self.queue: asyncio.Queue[_FakeMsg] = asyncio.Queue()
+                self.sent: list[str] = []
+                self.closed = False
+
+            async def send_str(self, data: str) -> None:
+                self.sent.append(data)
+
+            async def receive(self) -> _FakeMsg:
+                return await self.queue.get()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        attempts = 0
+        sleeps: list[float] = []
+        connected_event = asyncio.Event()
+
+        async def _token_getter(_force: bool) -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("transient auth/api failure")
+            if attempts == 2:
+                raise ValueError("another failure")
+            return "jwt-ok"
+
+        orig_sleep = asyncio.sleep
+
+        async def _fake_sleep(delay: float) -> None:
+            sleeps.append(delay)
+            await orig_sleep(0)
+
+        async def _scenario() -> None:
+            ws = _StreamingWS()
+            ws.queue.put_nowait(
+                _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 9}))
+            )
+            session = _FakeSession([ws])  # type: ignore[list-item]
+            client = lan.Lan2LanClient(
+                lambda: session,
+                serial_number="SN1",
+                token_getter=_token_getter,
+                on_status=lambda _s: None,
+            )
+            orig_open = lan._open_and_authenticate_ws
+
+            async def _wrapped_open(*args, **kwargs):
+                res = await orig_open(*args, **kwargs)
+                connected_event.set()
+                return res
+
+            with patch.object(lan, "_open_and_authenticate_ws", side_effect=_wrapped_open), patch.object(
+                lan.asyncio, "sleep", side_effect=_fake_sleep
+            ):
+                client.update_host("192.168.1.50")
+                await asyncio.wait_for(connected_event.wait(), timeout=1.0)
+                await client.async_stop()
+
+            self.assertEqual(attempts, 3)
+            self.assertEqual(sleeps, [client._RECONNECT_INITIAL, client._RECONNECT_INITIAL * 2])
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())

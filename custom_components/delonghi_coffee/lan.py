@@ -671,8 +671,12 @@ class Lan2LanClient:
                             fut.set_result(reply)
             except asyncio.CancelledError:
                 raise
-            except (LanAuthRejectedError, LanConnectionError, LanProtocolError, aiohttp.ClientError, OSError) as err:
-                _LOGGER.debug("Persistent LAN2LAN disconnected (%s); retrying in %.0fs", err, backoff)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug(
+                    "Persistent LAN2LAN disconnected (%s); retrying in %.0fs",
+                    sanitize_text(err),
+                    backoff,
+                )
             finally:
                 self._ws = None
                 self._conn_id = None
