@@ -618,6 +618,43 @@ class TestLanProtocol(unittest.TestCase):
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             asyncio.run(_scenario())
 
+    def test_persistent_lan2lan_wait_connected_returns_false_immediately_during_backoff(self) -> None:
+        fake_aiohttp = _fake_aiohttp_module()
+        backoff_entered = asyncio.Event()
+        release_backoff = asyncio.Event()
+
+        async def _fake_sleep(_delay: float) -> None:
+            backoff_entered.set()
+            await release_backoff.wait()
+
+        async def _failing_token(_force: bool) -> str:
+            raise RuntimeError("transient token error")
+
+        async def _scenario() -> None:
+            client = lan.Lan2LanClient(
+                lambda: _FakeSession([]),
+                serial_number="SN1",
+                token_getter=_failing_token,
+                on_status=lambda _s: None,
+            )
+            client.update_host("192.168.1.50")
+            await backoff_entered.wait()
+
+            # During backoff sleep, async_wait_connected must return False immediately without waiting
+            start = asyncio.get_running_loop().time()
+            self.assertFalse(await client.async_wait_connected(timeout=3.0))
+            elapsed = asyncio.get_running_loop().time() - start
+            self.assertLess(elapsed, 0.2)
+
+            release_backoff.set()
+            await client.async_stop()
+
+        with (
+            patch.dict(sys.modules, {"aiohttp": fake_aiohttp}),
+            patch.object(lan.asyncio, "sleep", side_effect=_fake_sleep),
+        ):
+            asyncio.run(_scenario())
+
     def test_tofu_cert_pinning_saves_on_first_auth_and_blocks_mismatch_before_sending_jwt(self) -> None:
         import hashlib
 

@@ -574,6 +574,7 @@ class Lan2LanClient:
         self._ws: Any = None
         self._conn_id: int | None = None
         self._task: asyncio.Task[None] | None = None
+        self._connecting = False
         self._connected_event = asyncio.Event()
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
@@ -610,6 +611,7 @@ class Lan2LanClient:
             return
 
         self._host = clean_host
+        self._connecting = True
         self._connected_event.clear()
         if self._task is not None and not self._task.done():
             self._task.cancel()
@@ -619,7 +621,7 @@ class Lan2LanClient:
         """Wait briefly for an in-flight persistent connection attempt to finish auth."""
         if self.is_connected:
             return True
-        if self._stopped or self._task is None or self._task.done():
+        if self._stopped or self._task is None or self._task.done() or not self._connecting:
             return False
         try:
             await asyncio.wait_for(self._connected_event.wait(), timeout=timeout)
@@ -630,6 +632,7 @@ class Lan2LanClient:
     async def async_stop(self) -> None:
         """Stop the persistent listener and close any active WebSocket."""
         self._stopped = True
+        self._connecting = False
         task, self._task = self._task, None
         ws, self._ws, self._conn_id = self._ws, None, None
         self._connected_event.clear()
@@ -705,28 +708,32 @@ class Lan2LanClient:
             ws = None
             try:
                 session = self._session_getter()
-                jwt = await self._token_getter(False)
+                self._connecting = True
                 try:
-                    ws, conn_id, auth_msg, observed_sha256 = await _open_and_authenticate_ws(
-                        session,
-                        host=self._host,
-                        serial_number=self._serial_number,
-                        jwt=jwt,
-                        preferred_auth=self.preferred_auth,
-                        expected_cert_sha256=self._expected_cert_sha256,
-                        on_cert_mismatch=self._on_cert_mismatch,
-                    )
-                except LanAuthRejectedError:
-                    fresh_jwt = await self._token_getter(True)
-                    ws, conn_id, auth_msg, observed_sha256 = await _open_and_authenticate_ws(
-                        session,
-                        host=self._host,
-                        serial_number=self._serial_number,
-                        jwt=fresh_jwt,
-                        preferred_auth=self.preferred_auth,
-                        expected_cert_sha256=self._expected_cert_sha256,
-                        on_cert_mismatch=self._on_cert_mismatch,
-                    )
+                    jwt = await self._token_getter(False)
+                    try:
+                        ws, conn_id, auth_msg, observed_sha256 = await _open_and_authenticate_ws(
+                            session,
+                            host=self._host,
+                            serial_number=self._serial_number,
+                            jwt=jwt,
+                            preferred_auth=self.preferred_auth,
+                            expected_cert_sha256=self._expected_cert_sha256,
+                            on_cert_mismatch=self._on_cert_mismatch,
+                        )
+                    except LanAuthRejectedError:
+                        fresh_jwt = await self._token_getter(True)
+                        ws, conn_id, auth_msg, observed_sha256 = await _open_and_authenticate_ws(
+                            session,
+                            host=self._host,
+                            serial_number=self._serial_number,
+                            jwt=fresh_jwt,
+                            preferred_auth=self.preferred_auth,
+                            expected_cert_sha256=self._expected_cert_sha256,
+                            on_cert_mismatch=self._on_cert_mismatch,
+                        )
+                finally:
+                    self._connecting = False
 
                 if not self._expected_cert_sha256 and observed_sha256:
                     self._expected_cert_sha256 = observed_sha256
