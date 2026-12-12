@@ -18,9 +18,11 @@ from .api import DeLonghiAPI, DeLonghiApiError, DeLonghiAuthError, extract_owned
 from .const import (
     CONF_ENABLE_STATISTICS,
     CONF_JWT,
+    CONF_LAN_CERT_SHA256,
     CONF_MACHINE_NAME,
     CONF_MODEL,
     CONF_POOL,
+    CONF_RESET_LAN_CERT,
     CONF_SERIAL_NUMBER,
     CONF_SESSION_SECRET,
     CONF_SESSION_TOKEN,
@@ -51,6 +53,25 @@ class DeLonghiOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is not None:
+            if user_input.get(CONF_RESET_LAN_CERT):
+                if CONF_LAN_CERT_SHA256 in self._entry.data:
+                    new_data = {
+                        k: v
+                        for k, v in self._entry.data.items()
+                        if k != CONF_LAN_CERT_SHA256
+                    }
+                    self.hass.config_entries.async_update_entry(self._entry, data=new_data)
+                from homeassistant.helpers import issue_registry as ir
+
+                ir.async_delete_issue(
+                    self.hass,
+                    DOMAIN,
+                    f"lan_cert_mismatch_{self._entry.entry_id}",
+                )
+                entry_data = self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id)
+                if isinstance(entry_data, dict) and entry_data.get("mqtt") is not None:
+                    entry_data["mqtt"].update_lan_cert_sha256(None)
+
             return self.async_create_entry(
                 title="",
                 data={
@@ -71,6 +92,7 @@ class DeLonghiOptionsFlow(config_entries.OptionsFlow):
                         self._entry.options.get(CONF_WATER_PULSES_PER_LITER, DEFAULT_WATER_PULSES_PER_LITER)
                     ),
                 ): vol.All(vol.Coerce(int), vol.Range(min=500, max=10000)),
+                vol.Optional(CONF_RESET_LAN_CERT, default=False): bool,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

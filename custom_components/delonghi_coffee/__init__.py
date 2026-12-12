@@ -40,6 +40,7 @@ from .const import (
     COMMAND_RESPONSE_TIMEOUT_SECONDS,
     CONF_ENABLE_STATISTICS,
     CONF_JWT,
+    CONF_LAN_CERT_SHA256,
     CONF_MACHINE_NAME,
     CONF_MODEL,
     CONF_POOL,
@@ -135,6 +136,8 @@ class DeLonghiMqttClient:
         model: str | None = None,
         enable_statistics: bool = DEFAULT_ENABLE_STATISTICS,
         on_auth_failed: Any = None,
+        lan_cert_sha256: str | None = None,
+        config_entry: ConfigEntry | None = None,
     ) -> None:
         self.hass = hass
         self.api = api
@@ -143,6 +146,9 @@ class DeLonghiMqttClient:
         self.model = model
         self.enable_statistics = enable_statistics
         self._on_auth_failed = on_auth_failed
+        self._config_entry = config_entry
+        self._lan_cert_sha256: str | None = lan_cert_sha256
+        self._cert_mismatch_warned = False
 
         self.data: dict[str, Any] = {}
         self.connected = False
@@ -168,9 +174,57 @@ class DeLonghiMqttClient:
             serial_number=serial_number,
             token_getter=self._async_get_lan_token,
             on_status=self._apply_status_snapshot,
+            expected_cert_sha256=lan_cert_sha256,
+            on_cert_fingerprint=self._on_lan_cert_fingerprint,
+            on_cert_mismatch=self._on_lan_cert_mismatch,
         )
         self._command_waiter_lock = threading.Lock()
         self._command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
+
+    @callback
+    def update_lan_cert_sha256(self, cert_sha256: str | None) -> None:
+        """Update or reset the pinned LAN TLS certificate fingerprint."""
+        self._lan_cert_sha256 = cert_sha256
+        if cert_sha256 is None:
+            self._cert_mismatch_warned = False
+        self._lan_client.update_cert_sha256(cert_sha256)
+
+    @callback
+    def _on_lan_cert_fingerprint(self, fingerprint: str) -> None:
+        """Persist a newly observed TOFU LAN TLS certificate SHA-256."""
+        self._lan_cert_sha256 = fingerprint
+        self._cert_mismatch_warned = False
+        if self._config_entry is None:
+            return
+        current = self.hass.config_entries.async_get_entry(self._config_entry.entry_id)
+        if current is not None and current.data.get(CONF_LAN_CERT_SHA256) != fingerprint:
+            self.hass.config_entries.async_update_entry(
+                current,
+                data={**current.data, CONF_LAN_CERT_SHA256: fingerprint},
+            )
+
+    @callback
+    def _on_lan_cert_mismatch(self, _observed: str | None) -> None:
+        """Log once and raise a HA Repair issue when the machine TLS certificate changes."""
+        if not self._cert_mismatch_warned:
+            self._cert_mismatch_warned = True
+            _LOGGER.warning(
+                "LAN TLS certificate mismatch for %s; refusing local auth and falling back to cloud",
+                mask_serial(self.machine_name),
+            )
+        if self._config_entry is None:
+            return
+        from homeassistant.helpers import issue_registry as ir
+
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            f"lan_cert_mismatch_{self._config_entry.entry_id}",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="lan_cert_mismatch",
+            translation_placeholders={"machine": mask_serial(self.machine_name)},
+        )
 
     def _ensure_crt_resources(self, io_mod: Any) -> tuple[Any, Any, Any, Any]:
         if self._crt_resources is None:
@@ -765,6 +819,9 @@ class DeLonghiMqttClient:
                 on_status=self._apply_status_snapshot,
                 action_label=action_label,
                 preferred_auth=preferred,
+                expected_cert_sha256=self._lan_cert_sha256,
+                on_cert_fingerprint=self._on_lan_cert_fingerprint,
+                on_cert_mismatch=self._on_lan_cert_mismatch,
             )
             self._preferred_lan_auth = used_auth
             self._lan_client.preferred_auth = used_auth
@@ -783,6 +840,9 @@ class DeLonghiMqttClient:
                     on_status=self._apply_status_snapshot,
                     action_label=action_label,
                     preferred_auth=preferred,
+                    expected_cert_sha256=self._lan_cert_sha256,
+                    on_cert_fingerprint=self._on_lan_cert_fingerprint,
+                    on_cert_mismatch=self._on_lan_cert_mismatch,
                 )
                 self._preferred_lan_auth = used_auth
                 self._lan_client.preferred_auth = used_auth
@@ -1332,6 +1392,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         model=device_info.get("machineModel") or entry.data.get(CONF_MODEL),
         enable_statistics=enable_stats,
         on_auth_failed=_on_auth_failed,
+        lan_cert_sha256=entry.data.get(CONF_LAN_CERT_SHA256),
+        config_entry=entry,
     )
 
     hass.data.setdefault(DOMAIN, {})

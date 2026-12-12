@@ -42,9 +42,16 @@
         "description": "Configure optional brewing statistics and water flowmeter calibration.",
         "data": {
           "enable_statistics": "Enable brewing statistics (BrewingStatisticsTotals shadow)",
-          "water_pulses_per_liter": "Flowmeter pulses per liter (water volume calculation)"
+          "water_pulses_per_liter": "Flowmeter pulses per liter (water volume calculation)",
+          "reset_lan_cert": "Reset pinned LAN TLS certificate (use after firmware update or board replacement)"
         }
       }
+    }
+  },
+  "issues": {
+    "lan_cert_mismatch": {
+      "title": "LAN TLS certificate changed ({machine})",
+      "description": "The TLS certificate presented by your De'Longhi machine ({machine}) on the local network does not match the pinned fingerprint. Local LAN commands are paused (falling back to cloud) to protect your session token. If you updated the firmware or replaced the Wi-Fi board, open the integration's Configure options and enable \"Reset pinned LAN TLS certificate\"."
     }
   },
   "entity": {

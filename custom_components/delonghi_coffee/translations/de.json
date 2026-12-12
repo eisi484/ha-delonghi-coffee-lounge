@@ -42,9 +42,16 @@
         "description": "Optionale Brühstatistiken und Kalibrierung des Wasser-Flowmeters konfigurieren.",
         "data": {
           "enable_statistics": "Brühstatistiken aktivieren (BrewingStatisticsTotals-Shadow)",
-          "water_pulses_per_liter": "Flowmeter-Impulse pro Liter (Wasserverbrauch)"
+          "water_pulses_per_liter": "Flowmeter-Impulse pro Liter (Wasserverbrauch)",
+          "reset_lan_cert": "Gepinntes LAN-TLS-Zertifikat zurücksetzen (nach Firmware-Update oder Platinentausch)"
         }
       }
+    }
+  },
+  "issues": {
+    "lan_cert_mismatch": {
+      "title": "LAN-TLS-Zertifikat geändert ({machine})",
+      "description": "Das TLS-Zertifikat deiner De'Longhi-Maschine ({machine}) im lokalen Netzwerk stimmt nicht mehr mit dem gespeicherten Fingerprint überein. Lokale LAN-Befehle wurden pausiert (Cloud-Fallback aktiv), um deinen Session-Token zu schützen. Falls ein Firmware-Update oder Platinentausch stattgefunden hat, aktiviere unter Integration konfigurieren „Gepinntes LAN-TLS-Zertifikat zurücksetzen“."
     }
   },
   "entity": {

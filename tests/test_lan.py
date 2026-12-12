@@ -617,3 +617,92 @@ class TestLanProtocol(unittest.TestCase):
 
         with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
             asyncio.run(_scenario())
+
+    def test_tofu_cert_pinning_saves_on_first_auth_and_blocks_mismatch_before_sending_jwt(self) -> None:
+        import hashlib
+
+        cert_a = b"fake-der-certificate-A"
+        cert_b = b"fake-der-certificate-B"
+        fp_a = hashlib.sha256(cert_a).hexdigest()
+
+        class _FakeSSLObj:
+            def __init__(self, der: bytes) -> None:
+                self._der = der
+
+            def getpeercert(self, binary_form: bool = False):
+                return self._der if binary_form else {}
+
+        class _CertWS(_FakeWS):
+            def __init__(self, messages, der: bytes) -> None:
+                super().__init__(messages)
+                self._ssl = _FakeSSLObj(der)
+
+            def get_extra_info(self, name: str):
+                if name == "ssl_object":
+                    return self._ssl
+                return None
+
+        fake_aiohttp = _fake_aiohttp_module()
+
+        async def _scenario() -> None:
+            # 1) First connect without pinned fingerprint -> records fp_a after auth succeeds
+            ws1 = _CertWS(
+                [
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 1})),
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "MachineUIResponse", "RequestId": "r1", "Response": "OK"})),
+                ],
+                cert_a,
+            )
+            recorded: list[str] = []
+            await lan.async_send_lan_machine_ui(
+                _FakeSession([ws1]),
+                host="192.168.1.50",
+                serial_number="SN1",
+                jwt="secret-jwt",
+                turn_on_off=2,
+                request_id="r1",
+                on_cert_fingerprint=recorded.append,
+            )
+            self.assertEqual(recorded, [fp_a])
+            self.assertEqual(len(ws1.sent), 2)
+
+            # 2) Matching pinned fingerprint -> succeeds
+            ws2 = _CertWS(
+                [
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "auth", "Response": "OK", "ConnectionId": 2})),
+                    _FakeMsg(_FakeWSMsgType.TEXT, json.dumps({"Message": "MachineUIResponse", "RequestId": "r2", "Response": "OK"})),
+                ],
+                cert_a,
+            )
+            await lan.async_send_lan_machine_ui(
+                _FakeSession([ws2]),
+                host="192.168.1.50",
+                serial_number="SN1",
+                jwt="secret-jwt",
+                turn_on_off=1,
+                request_id="r2",
+                expected_cert_sha256=fp_a,
+            )
+            self.assertEqual(len(ws2.sent), 2)
+
+            # 3) Mismatched cert -> closes WS, sends NOTHING (no JWT leak), raises LanCertMismatchError
+            ws3 = _CertWS([], cert_b)
+            mismatches: list[str | None] = []
+            with self.assertRaises(lan.LanCertMismatchError):
+                await lan.async_send_lan_machine_ui(
+                    _FakeSession([ws3]),
+                    host="192.168.1.50",
+                    serial_number="SN1",
+                    jwt="secret-jwt",
+                    turn_on_off=2,
+                    request_id="r3",
+                    expected_cert_sha256=fp_a,
+                    on_cert_mismatch=mismatches.append,
+                )
+            self.assertEqual(ws3.sent, [])
+            self.assertTrue(ws3.closed)
+            self.assertEqual(len(mismatches), 1)
+            self.assertEqual(mismatches[0], hashlib.sha256(cert_b).hexdigest())
+
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            asyncio.run(_scenario())
