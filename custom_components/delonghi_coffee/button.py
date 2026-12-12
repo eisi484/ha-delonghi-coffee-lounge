@@ -34,6 +34,13 @@ class DeLonghiBrewButton(_DeLonghiControlButton):
         self._attr_unique_id = f"{self._machine_name}_brew"
 
     @property
+    def available(self) -> bool:
+        if not super().available:
+            return False
+        status = self._mqtt.data.get("status", {}).get("Status")
+        return isinstance(status, str) and status.casefold() == "idle"
+
+    @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {
             "selected_recipe": self._mqtt.selected_recipe,
@@ -56,6 +63,17 @@ class DeLonghiStopBrewButton(_DeLonghiControlButton):
     def __init__(self, mqtt_client: Any, device_info: dict[str, Any]) -> None:
         super().__init__(mqtt_client, device_info)
         self._attr_unique_id = f"{self._machine_name}_stop_brew"
+
+    @property
+    def available(self) -> bool:
+        if not super().available:
+            return False
+        status_doc = self._mqtt.data.get("status", {})
+        status = status_doc.get("Status")
+        if isinstance(status, str) and status.casefold() == "busy":
+            return True
+        dispensing = status_doc.get("BeverageDispensing")
+        return isinstance(dispensing, (int, float)) and dispensing > 0
 
     async def async_press(self) -> None:
         await self._mqtt.async_stop_brew(

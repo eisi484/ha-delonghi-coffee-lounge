@@ -52,6 +52,13 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             k: asdict(v) if is_dataclass(v) and not isinstance(v, type) else v
             for k, v in mqtt_client.data.items()
         }
+        lan_client = getattr(mqtt_client, "_lan_client", None)
+        lan_diag = (
+            lan_client.get_diagnostics()
+            if lan_client is not None and hasattr(lan_client, "get_diagnostics")
+            else None
+        )
+        status_history = list(getattr(mqtt_client, "_status_history", []))
         mqtt_state.update(
             {
                 "connected": bool(getattr(mqtt_client, "connected", False)),
@@ -63,6 +70,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
                     "statistics": "statistics" in mqtt_client.data,
                 },
                 "shadow_data": async_redact_data(shadow_snapshot, REDACT_KEYS),
+                "status_history": async_redact_data(status_history, REDACT_KEYS),
+                "lan_client": async_redact_data(lan_diag, REDACT_KEYS) if lan_diag is not None else None,
             }
         )
 

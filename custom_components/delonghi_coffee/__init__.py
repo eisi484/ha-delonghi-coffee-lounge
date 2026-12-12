@@ -12,7 +12,8 @@ Communication model:
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from collections import deque
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import threading
@@ -197,6 +198,10 @@ class DeLonghiMqttClient:
         )
         self._command_waiter_lock = threading.Lock()
         self._command_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
+        self._status_lock = threading.Lock()
+        self._status_history: deque[dict[str, Any]] = deque(maxlen=50)
+        self._last_status_shadow_version: int | None = None
+        self._last_status_shadow_timestamp: float | None = None
 
     @callback
     def update_lan_cert_sha256(self, cert_sha256: str | None) -> None:
@@ -746,11 +751,21 @@ class DeLonghiMqttClient:
         is_delta_update = "/update/accepted" in topic
 
         if f"/{SHADOW_MACHINE_STATUS}/" in topic:
-            self.data["status"] = (
-                _deep_merge(self.data.get("status", {}), reported)
-                if is_delta_update
-                else reported
-            )
+            source = "mqtt:update/accepted" if is_delta_update else "mqtt:get/accepted"
+            shadow_version = payload.get("version")
+            shadow_timestamp = payload.get("timestamp")
+            if not self._update_machine_status(
+                reported,
+                source=source,
+                is_delta_update=is_delta_update,
+                shadow_version=shadow_version if isinstance(shadow_version, int) else None,
+                shadow_timestamp=(
+                    float(shadow_timestamp)
+                    if isinstance(shadow_timestamp, (int, float))
+                    else None
+                ),
+            ):
+                return
             lan_ip = self.data["status"].get("LanIpAddress")
             self.hass.loop.call_soon_threadsafe(
                 self._lan_client.update_host,
@@ -780,11 +795,93 @@ class DeLonghiMqttClient:
 
         self._dispatch_update()
 
+    def _update_machine_status(
+        self,
+        reported: dict[str, Any],
+        *,
+        source: str,
+        is_delta_update: bool = True,
+        shadow_version: int | None = None,
+        shadow_timestamp: float | None = None,
+    ) -> bool:
+        """Apply a MachineStatus update under lock, discarding stale MQTT shadow versions."""
+        with self._status_lock:
+            if source.startswith("mqtt:") and shadow_version is not None:
+                last_ver = self._last_status_shadow_version
+                last_ts = self._last_status_shadow_timestamp
+                if last_ver is not None and (
+                    shadow_version < last_ver
+                    or (
+                        shadow_version == last_ver
+                        and shadow_timestamp is not None
+                        and last_ts is not None
+                        and shadow_timestamp < last_ts
+                    )
+                ):
+                    _LOGGER.debug(
+                        "Ignoring stale %s MachineStatus update (version=%s < %s, ts=%s < %s)",
+                        source,
+                        shadow_version,
+                        last_ver,
+                        shadow_timestamp,
+                        last_ts,
+                    )
+                    return False
+
+            old_doc = self.data.get("status")
+            old_status_doc = old_doc if isinstance(old_doc, dict) else {}
+            new_status_doc = (
+                _deep_merge(old_status_doc, reported)
+                if is_delta_update
+                else dict(reported)
+            )
+            self.data["status"] = new_status_doc
+
+            if shadow_version is not None:
+                self._last_status_shadow_version = shadow_version
+            if shadow_timestamp is not None:
+                self._last_status_shadow_timestamp = shadow_timestamp
+
+            old_val = old_status_doc.get("Status")
+            new_val = new_status_doc.get("Status")
+            if old_val != new_val:
+                mono = round(time.monotonic(), 3)
+                changed_keys = sorted(
+                    key
+                    for key in (set(old_status_doc) | set(new_status_doc))
+                    if old_status_doc.get(key) != new_status_doc.get(key)
+                )
+                _LOGGER.debug(
+                    "De'Longhi Status changed [%s]: %r -> %r (mono=%.3f, shadow_ver=%s, shadow_ts=%s)",
+                    source,
+                    old_val,
+                    new_val,
+                    mono,
+                    shadow_version,
+                    shadow_timestamp,
+                )
+                self._status_history.append(
+                    {
+                        "utc": datetime.now(timezone.utc).isoformat(),
+                        "monotonic": mono,
+                        "source": source,
+                        "old": old_val,
+                        "new": new_val,
+                        "changed_keys": changed_keys,
+                    }
+                )
+            return True
+
     @callback
-    def _apply_status_snapshot(self, reported: dict[str, Any]) -> None:
+    def _apply_status_snapshot(
+        self,
+        reported: dict[str, Any],
+        *,
+        source: str = "lan:StatusService(persistent)",
+    ) -> None:
         """Merge a live MachineStatus dict pushed over LAN2LAN StatusService."""
         if isinstance(reported, dict):
-            self.data["status"] = _deep_merge(self.data.get("status", {}), reported)
+            self._update_machine_status(reported, source=source, is_delta_update=True)
             self._dispatch_update()
 
     def _send_cloud_command(
@@ -871,7 +968,7 @@ class DeLonghiMqttClient:
                 jwt=jwt,
                 frame_builder=frame_builder,
                 response_matcher=response_matcher,
-                on_status=self._apply_status_snapshot,
+                on_status=lambda s: self._apply_status_snapshot(s, source="lan:StatusService(one-shot)"),
                 action_label=action_label,
                 preferred_auth=preferred,
                 expected_cert_sha256=self._lan_cert_sha256,
@@ -892,7 +989,7 @@ class DeLonghiMqttClient:
                     jwt=fresh_jwt,
                     frame_builder=frame_builder,
                     response_matcher=response_matcher,
-                    on_status=self._apply_status_snapshot,
+                    on_status=lambda s: self._apply_status_snapshot(s, source="lan:StatusService(one-shot)"),
                     action_label=action_label,
                     preferred_auth=preferred,
                     expected_cert_sha256=self._lan_cert_sha256,
@@ -1019,8 +1116,9 @@ class DeLonghiMqttClient:
                 raise HomeAssistantError(f"Unknown recipe: {recipe!r}")
 
             spec = get_recipe_spec(self.model, recipe_id)
+            status_doc = self.data.get("status")
             try:
-                validate_brew_preconditions(self.data.get("status"), spec=spec)
+                validate_brew_preconditions(status_doc, spec=spec)
                 overrides = {
                     key: val
                     for key, val in (
@@ -1034,6 +1132,29 @@ class DeLonghiMqttClient:
                 }
                 beverage_params = build_beverage_parameters(spec, overrides=overrides)
             except ValueError as err:
+                machine_status = status_doc.get("Status") if isinstance(status_doc, dict) else None
+                status_low = machine_status.casefold() if isinstance(machine_status, str) else ""
+                if "Machine must be Idle before brewing" in str(err):
+                    if status_low == "initialization":
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="brew_heating_up",
+                        ) from err
+                    if status_low in ("standby", "off"):
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="brew_standby",
+                        ) from err
+                    if status_low == "busy":
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="brew_busy",
+                        ) from err
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="brew_not_idle",
+                        translation_placeholders={"status": str(machine_status or "unknown")},
+                    ) from err
                 raise HomeAssistantError(str(err)) from err
 
             request_id = generate_request_id()

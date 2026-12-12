@@ -54,6 +54,20 @@
       "description": "Das TLS-Zertifikat deiner De'Longhi-Maschine ({machine}) im lokalen Netzwerk stimmt nicht mehr mit dem gespeicherten Fingerprint überein. Lokale LAN-Befehle wurden pausiert (Cloud-Fallback aktiv), um deinen Session-Token zu schützen. Falls ein Firmware-Update oder Platinentausch stattgefunden hat, aktiviere unter Integration konfigurieren „Gepinntes LAN-TLS-Zertifikat zurücksetzen“."
     }
   },
+  "exceptions": {
+    "brew_heating_up": {
+      "message": "Die Maschine heizt noch auf, bitte kurz warten."
+    },
+    "brew_standby": {
+      "message": "Die Maschine ist im Standby, bitte zuerst einschalten."
+    },
+    "brew_busy": {
+      "message": "Es wird bereits ein Getränk zubereitet."
+    },
+    "brew_not_idle": {
+      "message": "Die Maschine ist noch nicht bereit (aktueller Status: {status})."
+    }
+  },
   "entity": {
     "sensor": {
       "status": {
